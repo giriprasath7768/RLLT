@@ -20,14 +20,22 @@ const explodeBookString = (str, booksDB) => {
     const getFullName = (abbr) => {
         let lookup = abbr.trim().toUpperCase();
         if (lookup === 'PRO') lookup = 'PROVERBS';
+        const compactLookup = lookup.replace(/[.\s]+/g, '');
+        const compactRaw = abbr.trim().toUpperCase().replace(/[.\s]+/g, '');
 
         if (!booksDB || !booksDB.length) return toTitleCase(lookup);
-        const book = booksDB.find(b =>
-            (b.short_form || '').trim().toUpperCase() === lookup ||
-            (b.name || '').trim().toUpperCase() === lookup ||
-            (b.short_form || '').trim().toUpperCase() === abbr.trim().toUpperCase() ||
-            (b.name || '').trim().toUpperCase() === abbr.trim().toUpperCase()
-        );
+        const book = booksDB.find(b => {
+            const sf = (b.short_form || '').trim().toUpperCase();
+            const nm = (b.name || '').trim().toUpperCase();
+            return (
+                sf === lookup ||
+                nm === lookup ||
+                sf === abbr.trim().toUpperCase() ||
+                nm === abbr.trim().toUpperCase() ||
+                (sf && (sf.replace(/[.\s]+/g, '') === compactLookup || sf.replace(/[.\s]+/g, '') === compactRaw)) ||
+                (nm && (nm.replace(/[.\s]+/g, '') === compactLookup || nm.replace(/[.\s]+/g, '') === compactRaw))
+            );
+        });
         return book ? toTitleCase(book.name.trim()) : toTitleCase(lookup);
     };
 
@@ -541,6 +549,75 @@ const GlobalPDFPageOverridesSMT = () => (
         @keyframes unrollScroll {
             0% { max-height: 0; opacity: 0; transform: scaleY(0); }
             100% { max-height: 600px; opacity: 1; transform: scaleY(1); }
+        }
+        @keyframes bookIndexScrollAppear {
+            0% { opacity: 0; transform: translateY(-14px) scale(0.96); }
+            100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes bookIndexScrollUnroll {
+            0% { height: 0px; }
+            100% { height: calc(var(--scroll-w) * 0.785); }
+        }
+        @keyframes bookIndexScrollFloat {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-6px); }
+        }
+        @keyframes bookIndexPrintText {
+            0% {
+                opacity: 0;
+                clip-path: inset(0 100% 0 0);
+            }
+            8% {
+                opacity: 1;
+            }
+            100% {
+                opacity: 1;
+                clip-path: inset(0 0% 0 0);
+            }
+        }
+        @keyframes bookIndexPrintDivider {
+            0% {
+                opacity: 0;
+                transform: scaleX(0);
+            }
+            100% {
+                opacity: 1;
+                transform: scaleX(1);
+            }
+        }
+        .bookindex-scroll-stage {
+            --scroll-w: min(92vw, 540px, calc((100vh - 115px) / 1.09));
+            width: var(--scroll-w);
+            animation:
+                bookIndexScrollAppear 0.45s ease-out both,
+                bookIndexScrollFloat 5.5s ease-in-out 4.2s infinite;
+            filter: drop-shadow(0 18px 28px rgba(45, 22, 6, 0.35));
+        }
+        .bookindex-scroll-paper-unroll {
+            height: 0px;
+            overflow: hidden;
+            animation: bookIndexScrollUnroll 3.7s cubic-bezier(0.22, 1, 0.36, 1) 0.35s forwards;
+            will-change: height;
+        }
+        .bookindex-print-line {
+            opacity: 0;
+            clip-path: inset(0 100% 0 0);
+            animation-name: bookIndexPrintText;
+            animation-timing-function: linear;
+            animation-fill-mode: forwards;
+            will-change: clip-path, opacity;
+        }
+        .bookindex-print-divider {
+            opacity: 0;
+            transform: scaleX(0);
+            transform-origin: center;
+            animation: bookIndexPrintDivider 0.45s ease-out 5.45s forwards;
+        }
+        .bookindex-scroll-cinzel {
+            font-family: 'Cinzel', Georgia, serif;
+        }
+        .bookindex-scroll-times {
+            font-family: 'Times New Roman', Georgia, serif;
         }
         .ancient-scroll-bg {
             background-color: #e8d5a2;
@@ -1442,6 +1519,8 @@ const BookIndex = () => {
     const location = useLocation();
     const payloadStr = location.state?.payload;
     const filter = location.state?.filter || 'main';
+    const initialDayParam = Number(location.state?.initialDay) || null;
+    const autoInitRef = useRef(false);
 
     const parsedPayload = React.useMemo(() => {
         let p = [];
@@ -1450,6 +1529,17 @@ const BookIndex = () => {
                 p = typeof payloadStr === 'string' ? JSON.parse(payloadStr) : payloadStr;
             } catch (e) { }
         }
+        if (p && !Array.isArray(p) && typeof p === 'object') {
+            if (p._isWrapped && Array.isArray(p.payload)) {
+                p = p.payload;
+            } else if (Array.isArray(p.chunks)) {
+                p = p.chunks;
+            } else if (p.fullPlan && Array.isArray(p.fullPlan.chunks)) {
+                p = p.fullPlan.chunks;
+            }
+        }
+        if (!Array.isArray(p)) p = [];
+
         if (filter === 'morning_evening' && p && p.length > 0 && booksDB.length > 0 && chaptersDB.length > 0) {
             const is24x7 = JSON.stringify(p).includes('"m4b"');
             if (is24x7) {
@@ -1462,6 +1552,111 @@ const BookIndex = () => {
         }
         return p;
     }, [payloadStr, filter, booksDB, chaptersDB]);
+
+    const getDayBooksForNode = React.useCallback((dayNode) => {
+        if (!dayNode) return [];
+        const fullList = [];
+        let is24x7 = false;
+        try { is24x7 = JSON.stringify(parsedPayload).includes('"m4b"'); } catch (e) { }
+
+        if (filter === 'reading_plan' || Array.isArray(dayNode.morningRaw) || Array.isArray(dayNode.eveningRaw)) {
+            const morningRaw = Array.isArray(dayNode.morningRaw)
+                ? dayNode.morningRaw.filter(Boolean)
+                : [dayNode.m1b, dayNode.m2b, dayNode.m3b_morning].filter(Boolean);
+            morningRaw.forEach(str => explodeBookString(str, booksDB).forEach(b => fullList.push({ name: b, type: 'morning' })));
+
+            const eveningRaw = Array.isArray(dayNode.eveningRaw)
+                ? dayNode.eveningRaw.filter(Boolean)
+                : [dayNode.m3b_evening, dayNode.m3b_slot3].filter(Boolean);
+            eveningRaw.forEach(str => explodeBookString(str, booksDB).forEach(b => fullList.push({ name: b, type: 'evening' })));
+        } else if (filter === 'morning_evening') {
+            if (is24x7) {
+                const morningRaw = [dayNode.m1b, dayNode.m2b, dayNode.m3b, dayNode.m4b_morning].filter(Boolean);
+                morningRaw.forEach(str => explodeBookString(str, booksDB).forEach(b => fullList.push({ name: b, type: 'morning' })));
+                const eveningRaw = [dayNode.m4b_evening].filter(Boolean);
+                eveningRaw.forEach(str => explodeBookString(str, booksDB).forEach(b => fullList.push({ name: b, type: 'evening' })));
+            } else {
+                const morningRaw = [dayNode.m1b, dayNode.m2b, dayNode.m3b_morning].filter(Boolean);
+                morningRaw.forEach(str => explodeBookString(str, booksDB).forEach(b => fullList.push({ name: b, type: 'morning' })));
+                const eveningRaw = [dayNode.m3b_evening].filter(Boolean);
+                eveningRaw.forEach(str => explodeBookString(str, booksDB).forEach(b => fullList.push({ name: b, type: 'evening' })));
+            }
+        } else {
+            const defaultRaw = [dayNode.m1b, dayNode.m2b, dayNode.m3b, dayNode.m3b_morning, dayNode.m3b_evening, dayNode.m3b_slot3, dayNode.m4b].filter(Boolean);
+            defaultRaw.forEach(str => explodeBookString(str, booksDB).forEach(b => fullList.push({ name: b, type: 'default' })));
+        }
+
+        return fullList;
+    }, [parsedPayload, filter, booksDB]);
+
+    const matchBookAndChapter = React.useCallback((bookStr) => {
+        if (!bookStr || booksDB.length === 0 || chaptersDB.length === 0) return { dbBook: null, dbChapter: null };
+        const parts = bookStr.trim().split(/\s+/);
+        const lastPart = parts[parts.length - 1];
+        const parsedChap = parseInt(lastPart, 10);
+        const chapNum = !isNaN(parsedChap) ? parsedChap : 1;
+        const bookName = (!isNaN(parsedChap) ? parts.slice(0, -1).join(' ') : bookStr).trim().toUpperCase();
+        const compactName = bookName.replace(/\s+/g, '');
+
+        const dbBook = booksDB.find(b => {
+            const bName = (b.name || '').trim().toUpperCase();
+            const bShort = (b.short_form || '').trim().toUpperCase();
+            return (
+                bName === bookName ||
+                bName.replace(/\s+/g, '') === compactName ||
+                bShort === bookName ||
+                bShort.replace(/\s+/g, '') === compactName
+            );
+        }) || null;
+
+        const dbChapter = dbBook
+            ? chaptersDB.find(c => c.book_id === dbBook.id && Number(c.chapter_number) === Number(chapNum)) || null
+            : null;
+        return { dbBook, dbChapter };
+    }, [booksDB, chaptersDB]);
+
+    useEffect(() => {
+        autoInitRef.current = false;
+    }, [payloadStr, initialDayParam]);
+
+    // Auto-open the selected day's tracks and load the first respective book when redirected from Reading Plan Student View
+    useEffect(() => {
+        if (autoInitRef.current) return;
+        if (!parsedPayload.length || !booksDB.length || !chaptersDB.length) return;
+        if (!initialDayParam && filter !== 'reading_plan') return;
+
+        const targetDay = initialDayParam || 1;
+        let targetDayObj = null;
+        let runningIdx = 0;
+        for (const chunk of parsedPayload) {
+            if (Array.isArray(chunk?.days)) {
+                for (const d of chunk.days) {
+                    runningIdx += 1;
+                    const dNum = Number(d.day ?? d.dayIndex ?? runningIdx);
+                    if (dNum === targetDay) {
+                        targetDayObj = d;
+                        break;
+                    }
+                }
+            }
+            if (targetDayObj) break;
+        }
+        if (!targetDayObj) return;
+
+        autoInitRef.current = true;
+        setExpandedBookId(`day-${targetDay}`);
+        setIsSidebarOpen(true);
+
+        const dayBooks = getDayBooksForNode(targetDayObj);
+        for (const bookObj of dayBooks) {
+            const { dbBook, dbChapter } = matchBookAndChapter(bookObj.name);
+            if (dbBook && dbChapter) {
+                setSelectedBook(dbBook);
+                setSelectedChapter(dbChapter);
+                break;
+            }
+        }
+    }, [parsedPayload, booksDB, chaptersDB, initialDayParam, filter, getDayBooksForNode, matchBookAndChapter]);
 
     const expandedBookChapters = React.useMemo(() => {
         if (!expandedBookId) return [];
@@ -1822,39 +2017,12 @@ const BookIndex = () => {
                                         </div>
                                         <ul className="space-y-1 max-h-60 overflow-y-auto tier1-scroll pr-1">
                                             {(() => {
-                                                const dayNode = selectedDayObj;
-                                                let fullList = [];
-
-                                                let is24x7 = false;
-                                                try { is24x7 = JSON.stringify(parsedPayload).includes('"m4b"'); } catch (e) { }
-
-                                                if (filter === 'morning_evening') {
-                                                    if (is24x7) {
-                                                        const morningRaw = [dayNode.m1b, dayNode.m2b, dayNode.m3b, dayNode.m4b_morning].filter(Boolean);
-                                                        morningRaw.forEach(str => explodeBookString(str, booksDB).forEach(b => fullList.push({ name: b, type: 'morning' })));
-                                                        const eveningRaw = [dayNode.m4b_evening].filter(Boolean);
-                                                        eveningRaw.forEach(str => explodeBookString(str, booksDB).forEach(b => fullList.push({ name: b, type: 'evening' })));
-                                                    } else {
-                                                        const morningRaw = [dayNode.m1b, dayNode.m2b, dayNode.m3b_morning].filter(Boolean);
-                                                        morningRaw.forEach(str => explodeBookString(str, booksDB).forEach(b => fullList.push({ name: b, type: 'morning' })));
-                                                        const eveningRaw = [dayNode.m3b_evening].filter(Boolean);
-                                                        eveningRaw.forEach(str => explodeBookString(str, booksDB).forEach(b => fullList.push({ name: b, type: 'evening' })));
-                                                    }
-                                                } else {
-                                                    const defaultRaw = [dayNode.m1b, dayNode.m2b, dayNode.m3b, dayNode.m4b].filter(Boolean);
-                                                    defaultRaw.forEach(str => explodeBookString(str, booksDB).forEach(b => fullList.push({ name: b, type: 'default' })));
-                                                }
-
+                                                const fullList = getDayBooksForNode(selectedDayObj);
                                                 if (fullList.length === 0) fullList.push({ name: "PROVERBS 1", type: "default" });
 
                                                 return fullList.map((bookObj, bIdx) => {
                                                     const bookStr = bookObj.name;
-                                                    const parts = bookStr.trim().split(' ');
-                                                    const chapNum = parseInt(parts.pop());
-                                                    const bookName = parts.join(' ').toUpperCase();
-
-                                                    const dbBook = booksDB.find(b => b.name.toUpperCase() === bookName);
-                                                    const dbChapter = dbBook ? chaptersDB.find(c => c.book_id === dbBook.id && c.chapter_number == chapNum) : null;
+                                                    const { dbBook, dbChapter } = matchBookAndChapter(bookStr);
 
                                                     const isSelected = selectedChapter?.id === dbChapter?.id;
 
@@ -2006,10 +2174,10 @@ const BookIndex = () => {
             </div>
 
             {/* Main Content Area */}
-            <div className="flex-1 flex flex-col h-full overflow-y-auto bg-gray-100 relative custom-scrollbar">
+            <div className={`flex-1 flex flex-col h-full overflow-y-auto relative custom-scrollbar ${activePdfUrl ? 'bg-gray-100' : 'bg-white'}`}>
 
                 {/* TIER 3: Reading Interface (Reader Canvas) */}
-                <div className="flex-1 relative bookindex-reader-bg w-full min-h-max pb-24" ref={bookContainerRef}>
+                <div className={`flex-1 relative w-full min-h-max ${activePdfUrl ? 'bookindex-reader-bg pb-24' : 'bg-white pb-6'}`} ref={bookContainerRef}>
 
                     <div className="relative z-10 w-full flex justify-center items-start">
                         {activePdfUrl ? (
@@ -2073,10 +2241,234 @@ const BookIndex = () => {
                                 )}
                             </div>
                         ) : (
-                            <div className="flex flex-col items-center justify-center text-[#5c3a21] bg-[#e8d5a2]/60 p-12 rounded-2xl shadow-sm border border-[#5c3a21]/20 w-full max-w-2xl text-center backdrop-blur-sm">
-                                <i className="pi pi-book text-6xl opacity-30 mb-6 drop-shadow-sm"></i>
-                                <h3 className="text-2xl font-bold font-serif mb-2">No Scroll Selected</h3>
-                                <p className="font-sans opacity-80">Navigate to the top-left menu to open the Book list and select a chapter to begin reading.</p>
+                            <div className="w-full min-h-[calc(100vh-88px)] flex flex-col items-center justify-center py-4 px-2">
+                                <style>{`@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800;900&display=swap');`}</style>
+
+                                {/* Animated SMT Parchment Scroll Unrolling Slowly from Top to Bottom */}
+                                <div className="bookindex-scroll-stage relative flex flex-col items-center select-none">
+                                    {/* Top Rolled Parchment Cylinder (Fixed Anchor at Top) */}
+                                    <div
+                                        className="relative w-full overflow-hidden z-20 -mb-[1px] pointer-events-none"
+                                        style={{ height: 'calc(var(--scroll-w) * 0.15)' }}
+                                    >
+                                        <img
+                                            src="/scrollimage.png"
+                                            alt=""
+                                            aria-hidden="true"
+                                            className="w-full max-w-none block"
+                                            style={{
+                                                height: 'calc(var(--scroll-w) * 1.5)',
+                                                transform: 'translateY(calc(var(--scroll-w) * -0.132))'
+                                            }}
+                                        />
+                                    </div>
+
+                                    {/* Middle Parchment Body (Smoothly Unrolls Downward from 0 to Full Height) */}
+                                    <div className="bookindex-scroll-paper-unroll relative w-full z-10">
+                                        {/* Realistic Parchment Paper Texture Slice (Anchored at Top so No Stretching Occurs) */}
+                                        <img
+                                            src="/scrollimage.png"
+                                            alt="Sacred Scroll"
+                                            className="w-full max-w-none block pointer-events-none"
+                                            style={{
+                                                height: 'calc(var(--scroll-w) * 1.5)',
+                                                transform: 'translateY(calc(var(--scroll-w) * -0.282))'
+                                            }}
+                                        />
+
+                                        {/* Subtle Top & Bottom Roller Shadows inside the Unrolling Paper */}
+                                        <div
+                                            className="pointer-events-none absolute top-0 left-[11%] right-[11%] h-5 z-20"
+                                            style={{
+                                                background: 'linear-gradient(180deg, rgba(48, 22, 5, 0.38) 0%, transparent 100%)'
+                                            }}
+                                        />
+                                        <div
+                                            className="pointer-events-none absolute bottom-0 left-[11%] right-[11%] h-6 z-20"
+                                            style={{
+                                                background: 'linear-gradient(0deg, rgba(48, 22, 5, 0.42) 0%, transparent 100%)'
+                                            }}
+                                        />
+
+                                        {/* Sacred SMT Scroll Content — Printed Sequentially After Empty Scroll Opens */}
+                                        <div
+                                            className="absolute top-0 left-0 w-full flex flex-col items-center justify-evenly text-center text-[#1a0d05] px-[15%] py-[5%] z-10"
+                                            style={{ height: 'calc(var(--scroll-w) * 0.785)' }}
+                                        >
+                                            {/* Top Heading */}
+                                            <div className="w-full flex flex-col items-center leading-tight">
+                                                <div
+                                                    className="bookindex-scroll-cinzel bookindex-print-line font-black tracking-wide drop-shadow-[0_1px_0_rgba(255,244,214,0.65)]"
+                                                    style={{
+                                                        fontSize: 'calc(var(--scroll-w) * 0.032)',
+                                                        animationDelay: '4.15s',
+                                                        animationDuration: '0.7s'
+                                                    }}
+                                                >
+                                                    THE POWER OF GOD AND THE —
+                                                </div>
+                                                <div
+                                                    className="bookindex-scroll-cinzel bookindex-print-line font-black tracking-wider flex items-baseline justify-center drop-shadow-[0_1px_0_rgba(255,244,214,0.7)]"
+                                                    style={{
+                                                        animationDelay: '4.85s',
+                                                        animationDuration: '0.65s'
+                                                    }}
+                                                >
+                                                    <span style={{ fontSize: 'calc(var(--scroll-w) * 0.05)' }}>W</span>
+                                                    <span style={{ fontSize: 'calc(var(--scroll-w) * 0.035)' }}>ISDOM OF GOD</span>
+                                                </div>
+                                                <div className="bookindex-print-divider w-[72%] h-[1.5px] bg-gradient-to-r from-transparent via-[#5c3210]/70 to-transparent mt-1.5" />
+                                            </div>
+
+                                            {/* 5 Wisdom Pillars (Printed One by One) */}
+                                            <div className="flex flex-col items-center w-full gap-[3px]">
+                                                {[
+                                                    { text: 'Imagination', delay: '5.8s', dur: '0.55s' },
+                                                    { text: 'Scriptures to prayer', delay: '6.35s', dur: '0.65s' },
+                                                    { text: 'Daily growing in Godliness', delay: '7.0s', dur: '0.7s' },
+                                                    { text: 'Obedience to God in action', delay: '7.7s', dur: '0.7s' },
+                                                    { text: "Meditating on God's Character", delay: '8.4s', dur: '0.75s' }
+                                                ].map((item) => (
+                                                    <div
+                                                        key={item.text}
+                                                        className="bookindex-print-line leading-none flex items-baseline justify-center drop-shadow-[0_1px_0_rgba(255,244,214,0.55)]"
+                                                        style={{
+                                                            animationDelay: item.delay,
+                                                            animationDuration: item.dur
+                                                        }}
+                                                    >
+                                                        <span
+                                                            className="bookindex-scroll-cinzel font-black text-[#2a1204]"
+                                                            style={{ fontSize: 'calc(var(--scroll-w) * 0.045)' }}
+                                                        >
+                                                            {item.text.charAt(0)}
+                                                        </span>
+                                                        <span
+                                                            className="bookindex-scroll-times font-bold tracking-wide ml-[1px]"
+                                                            style={{ fontSize: 'calc(var(--scroll-w) * 0.034)' }}
+                                                        >
+                                                            {item.text.slice(1)}
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                            </div>
+
+                                            {/* Transformation & 7 Mountains (Each Word Printed Sequentially) */}
+                                            <div className="w-full flex flex-col items-center gap-1.5">
+                                                <div
+                                                    className="bookindex-scroll-cinzel bookindex-print-line font-black tracking-widest text-[#2a1204] drop-shadow-[0_1px_0_rgba(255,244,214,0.65)]"
+                                                    style={{
+                                                        fontSize: 'calc(var(--scroll-w) * 0.04)',
+                                                        animationDelay: '9.2s',
+                                                        animationDuration: '0.65s'
+                                                    }}
+                                                >
+                                                    TRANSFORMATION
+                                                </div>
+                                                <div className="flex flex-wrap justify-center gap-x-3 gap-y-0.5 leading-tight">
+                                                    {[
+                                                        { name: 'Family', delay: '9.85s' },
+                                                        { name: 'Finance', delay: '10.2s' },
+                                                        { name: 'Government', delay: '10.55s' },
+                                                        { name: 'Spirituality', delay: '10.95s' }
+                                                    ].map((sp) => (
+                                                        <span
+                                                            key={sp.name}
+                                                            className="bookindex-print-line inline-flex items-baseline"
+                                                            style={{
+                                                                animationDelay: sp.delay,
+                                                                animationDuration: '0.38s'
+                                                            }}
+                                                        >
+                                                            <span
+                                                                className="bookindex-scroll-cinzel font-black"
+                                                                style={{ fontSize: 'calc(var(--scroll-w) * 0.036)' }}
+                                                            >
+                                                                {sp.name.charAt(0)}
+                                                            </span>
+                                                            <span
+                                                                className="bookindex-scroll-times font-bold"
+                                                                style={{ fontSize: 'calc(var(--scroll-w) * 0.029)' }}
+                                                            >
+                                                                {sp.name.slice(1)}
+                                                            </span>
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                                <div className="flex flex-wrap justify-center gap-x-3.5 gap-y-0.5 leading-tight">
+                                                    {[
+                                                        { name: 'Talent', delay: '11.35s' },
+                                                        { name: 'Training', delay: '11.7s' },
+                                                        { name: 'Service', delay: '12.05s' }
+                                                    ].map((sp) => (
+                                                        <span
+                                                            key={sp.name}
+                                                            className="bookindex-print-line inline-flex items-baseline"
+                                                            style={{
+                                                                animationDelay: sp.delay,
+                                                                animationDuration: '0.38s'
+                                                            }}
+                                                        >
+                                                            <span
+                                                                className="bookindex-scroll-cinzel font-black"
+                                                                style={{ fontSize: 'calc(var(--scroll-w) * 0.036)' }}
+                                                            >
+                                                                {sp.name.charAt(0)}
+                                                            </span>
+                                                            <span
+                                                                className="bookindex-scroll-times font-bold"
+                                                                style={{ fontSize: 'calc(var(--scroll-w) * 0.029)' }}
+                                                            >
+                                                                {sp.name.slice(1)}
+                                                            </span>
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                            </div>
+
+                                            {/* Sacred Scroll Declaration (Printed Line by Line) */}
+                                            <div className="w-full flex flex-col items-center gap-0.5">
+                                                <div
+                                                    className="bookindex-scroll-times bookindex-print-line italic font-bold leading-tight text-[#2b1406] opacity-95"
+                                                    style={{
+                                                        fontSize: 'calc(var(--scroll-w) * 0.025)',
+                                                        animationDelay: '12.5s',
+                                                        animationDuration: '0.8s'
+                                                    }}
+                                                >
+                                                    I AM HERE TO DO GOD&apos;S WILL and DO WHAT IS
+                                                </div>
+                                                <div
+                                                    className="bookindex-scroll-times bookindex-print-line italic font-bold leading-tight text-[#2b1406] opacity-95"
+                                                    style={{
+                                                        fontSize: 'calc(var(--scroll-w) * 0.025)',
+                                                        animationDelay: '13.3s',
+                                                        animationDuration: '0.75s'
+                                                    }}
+                                                >
+                                                    WRITTEN ABOUT ME IN THIS SCROLL
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Bottom Rolled Parchment Cylinder (Glides Downward as Paper Unrolls) */}
+                                    <div
+                                        className="relative w-full overflow-hidden z-20 -mt-[1px] pointer-events-none"
+                                        style={{ height: 'calc(var(--scroll-w) * 0.15)' }}
+                                    >
+                                        <img
+                                            src="/scrollimage.png"
+                                            alt=""
+                                            aria-hidden="true"
+                                            className="w-full max-w-none block"
+                                            style={{
+                                                height: 'calc(var(--scroll-w) * 1.5)',
+                                                transform: 'translateY(calc(var(--scroll-w) * -1.066))'
+                                            }}
+                                        />
+                                    </div>
+                                </div>
                             </div>
                         )}
                     </div>

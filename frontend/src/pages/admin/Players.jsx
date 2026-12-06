@@ -57,6 +57,7 @@ const Players = () => {
         if (isTtomT) {
             navigate(`/admin/ttomt-player?days=${queryDays}`, {
                 state: {
+                    chartId: chartData.id || null,
                     payload: chartData.state_payload,
                     module: chartData.module,
                     facet: chartData.facet,

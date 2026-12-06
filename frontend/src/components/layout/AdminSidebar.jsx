@@ -138,6 +138,7 @@ const AdminSidebar = ({ visible, onHide }) => {
                     icon: 'pi pi-chart-bar',
                     items: [
                         { label: 'Student Report', icon: 'pi pi-file', to: '/admin/reports/student-report' },
+                        { label: 'Student Chart Report', icon: 'pi pi-file-check', to: '/admin/reports/student-chart-report' },
                         { label: 'Honeycomb Report', icon: 'pi pi-th-large', to: '/admin/reports/honeycomb-report' },
                         { label: 'ISI Report', icon: 'pi pi-chart-pie', to: '/admin/reports/isi-report' },
                         { label: 'TTomT Report', icon: 'pi pi-thumbs-up', to: '/admin/reports/ttomt-report' },

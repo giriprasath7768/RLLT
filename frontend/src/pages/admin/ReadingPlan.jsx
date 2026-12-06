@@ -74,6 +74,56 @@ const TRANSFORMATION_PALETTE_COLORS = [
 
 const DAY_CYCLE_INITIALS = ['F', 'S', 'S', 'M', 'T', 'W', 'T'];
 
+const WEEKDAY_OPTIONS = [
+    { id: 1, short: 'Mon', initial: 'M', full: 'Monday' },
+    { id: 2, short: 'Tue', initial: 'T', full: 'Tuesday' },
+    { id: 3, short: 'Wed', initial: 'W', full: 'Wednesday' },
+    { id: 4, short: 'Thu', initial: 'T', full: 'Thursday' },
+    { id: 5, short: 'Fri', initial: 'F', full: 'Friday' },
+    { id: 6, short: 'Sat', initial: 'S', full: 'Saturday' },
+    { id: 0, short: 'Sun', initial: 'S', full: 'Sunday' }
+];
+
+const DEFAULT_WEEKDAYS_BY_COUNT = {
+    1: [1],
+    2: [1, 4],
+    3: [1, 3, 5],
+    4: [1, 2, 4, 5],
+    5: [1, 2, 3, 4, 5],
+    6: [1, 2, 3, 4, 5, 6],
+    7: [1, 2, 3, 4, 5, 6, 0]
+};
+
+const formatIsoDate = (d) => {
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+};
+
+const generateScheduledDates = (startDateObj, allowedWeekdays, count) => {
+    const base = startDateObj instanceof Date && !isNaN(startDateObj)
+        ? new Date(startDateObj.getFullYear(), startDateObj.getMonth(), startDateObj.getDate())
+        : new Date();
+    const allowedSet = new Set(
+        Array.isArray(allowedWeekdays) && allowedWeekdays.length > 0
+            ? allowedWeekdays.map(Number)
+            : [0, 1, 2, 3, 4, 5, 6]
+    );
+    const dates = [];
+    const cursor = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+    let safety = 0;
+    const maxSteps = Math.max(count * 8, 36600);
+    while (dates.length < count && safety < maxSteps) {
+        if (allowedSet.has(cursor.getDay())) {
+            dates.push(new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate()));
+        }
+        cursor.setDate(cursor.getDate() + 1);
+        safety++;
+    }
+    return dates;
+};
+
 const STANDARD_BOOKS = [
     "GEN", "EXO", "LEV", "NUM", "DEU", "JOS", "JDG", "RUT", "1SA", "2SA",
     "1KI", "2KI", "1CH", "2CH", "EZR", "NEH", "EST", "JOB", "PSA", "PRO",
@@ -315,6 +365,29 @@ const ReadingPlan = () => {
     const [chaptersDB, setChaptersDB] = useState([]);
     const [selectedBooks, setSelectedBooks] = useState([]);
     const [assignedBooks, setAssignedBooks] = useState([]);
+    const [activeSegment, setActiveSegment] = useState(1);
+    const [enabledSegments, setEnabledSegments] = useState({
+        1: true,
+        2: true,
+        3: true,
+        4: true,
+        5: false
+    });
+    const [segmentBooks, setSegmentBooks] = useState({
+        1: [],
+        2: [],
+        3: [],
+        4: [],
+        5: []
+    });
+    const [segmentPeriods, setSegmentPeriods] = useState({
+        1: 'morning',
+        2: 'morning',
+        3: 'morning',
+        4: 'evening',
+        5: 'evening'
+    });
+    const [showEditSegments, setShowEditSegments] = useState(false);
     const [generatedPlan, setGeneratedPlan] = useState(null);
     const [tLabel, setTLabel] = useState('T');
     const [bannerText, setBannerText] = useState('MAIN CHART - 30 DAYS');
@@ -329,12 +402,16 @@ const ReadingPlan = () => {
     const [isViewing, setIsViewing] = useState(false);
     const [dayValidationError, setDayValidationError] = useState('');
     const [bookValidationError, setBookValidationError] = useState('');
+    const [daysPerWeek, setDaysPerWeek] = useState(5);
+    const [selectedWeekdays, setSelectedWeekdays] = useState([1, 2, 3, 4, 5]); // Mon..Fri default
+    const [weekdayValidationError, setWeekdayValidationError] = useState('');
 
     const [chartStats, setChartStats] = useState(null);
     const [enteredDays, setEnteredDays] = useState('');
     const [enteredPersons, setEnteredPersons] = useState('');
     const [durationHours, setDurationHours] = useState(0);
     const [durationMinutes, setDurationMinutes] = useState(0);
+    const [isCustomDuration, setIsCustomDuration] = useState(false);
     const [showFreqBooks, setShowFreqBooks] = useState(false);
     const [selectedDate, setSelectedDate] = useState(() => new Date());
     const [selectedHour, setSelectedHour] = useState(() => {
@@ -402,37 +479,78 @@ const ReadingPlan = () => {
         return `${hh}:${min} ${selectedPeriod}`;
     }, [selectedHour, selectedMinute, selectedPeriod]);
 
-    // Keep generatedPlan dates & time in sync whenever the user picks a new Date or Time
+    // Keep generatedPlan dates & time in sync whenever the user picks a new Date, Time, or Weekly Training Days
     useEffect(() => {
         setGeneratedPlan(prev => {
             if (!prev) return prev;
             const baseStartDate = selectedDate instanceof Date && !isNaN(selectedDate) ? selectedDate : new Date();
             const weekdayInitials = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+            const activeWeekdays = selectedWeekdays.length > 0 ? selectedWeekdays : [1, 2, 3, 4, 5];
+            const chunkSize = Math.max(1, activeWeekdays.length);
+            const prevRows = prev.rows || [];
+            const scheduledDates = generateScheduledDates(baseStartDate, activeWeekdays, prevRows.length);
 
-            const updatedRows = (prev.rows || []).map((row, idx) => {
-                const rowDate = new Date(baseStartDate.getFullYear(), baseStartDate.getMonth(), baseStartDate.getDate() + idx);
+            const updatedRows = prevRows.map((row, idx) => {
+                const rowDate = scheduledDates[idx] || new Date(baseStartDate.getFullYear(), baseStartDate.getMonth(), baseStartDate.getDate() + idx);
                 const dateNum = rowDate.getDate();
                 const dateInit = weekdayInitials[rowDate.getDay()];
                 return {
                     ...row,
-                    dateLabel: `${dateNum}-${dateInit}`
+                    dateLabel: `${dateNum}-${dateInit}`,
+                    isoDate: formatIsoDate(rowDate),
+                    weekdayIndex: rowDate.getDay()
                 };
             });
 
             const updatedChunks = (prev.chunks || []).map((chunk, w) => ({
                 ...chunk,
-                days: updatedRows.slice(w * 5, (w + 1) * 5)
+                days: updatedRows.slice(w * chunkSize, (w + 1) * chunkSize)
             }));
 
             return {
                 ...prev,
+                daysPerWeek: chunkSize,
+                selectedWeekdays: [...activeWeekdays],
                 selectedDateText: formattedSelectedDate,
                 selectedTimeText: formattedSelectedTime,
                 rows: updatedRows,
                 chunks: updatedChunks
             };
         });
-    }, [selectedDate, formattedSelectedDate, formattedSelectedTime]);
+    }, [selectedDate, formattedSelectedDate, formattedSelectedTime, selectedWeekdays]);
+
+    const handleSelectDaysPerWeek = (count) => {
+        setWeekdayValidationError('');
+        setDayValidationError('');
+        setDaysPerWeek(count);
+        if (count === 7) {
+            setSelectedWeekdays([...DEFAULT_WEEKDAYS_BY_COUNT[7]]);
+        } else {
+            setSelectedWeekdays(prev => {
+                if (prev.length === count) return prev;
+                return [...(DEFAULT_WEEKDAYS_BY_COUNT[count] || [1, 2, 3, 4, 5])];
+            });
+        }
+    };
+
+    const handleToggleWeekday = (weekdayId) => {
+        setWeekdayValidationError('');
+        setDayValidationError('');
+        setSelectedWeekdays(prev => {
+            if (prev.includes(weekdayId)) {
+                return prev.filter(id => id !== weekdayId);
+            }
+            if (prev.length >= daysPerWeek) {
+                setWeekdayValidationError(
+                    `${daysPerWeek} ${daysPerWeek === 1 ? 'day' : 'days'}/week limit reached. Deselect a day first or pick a different Days/Week count.`
+                );
+                return prev;
+            }
+            const next = [...prev, weekdayId];
+            const orderMap = new Map(WEEKDAY_OPTIONS.map((w, idx) => [w.id, idx]));
+            return next.sort((a, b) => (orderMap.get(a) ?? 9) - (orderMap.get(b) ?? 9));
+        });
+    };
 
     const formattedDuration = React.useMemo(() => {
         if (durationHours === 0 && durationMinutes === 0) return '';
@@ -477,24 +595,67 @@ const ReadingPlan = () => {
             .catch(err => console.error(err));
     }, []);
 
-    const toggleBook = (id) => {
-        setChartStats(null); // Clear phase-loaded stats if user interacts manually
+    const toggleBookInSegment = (id, targetSeg = activeSegment) => {
+        setChartStats(null);
         setBookValidationError('');
-        if (selectedBooks.includes(id)) {
-            setSelectedBooks(selectedBooks.filter(b => b !== id));
-        } else {
-            setSelectedBooks([...selectedBooks, id]);
+        setEnabledSegments(prev => ({ ...prev, [targetSeg]: true }));
+        setSegmentBooks(prev => {
+            const curList = prev[targetSeg] || [];
+            const nextList = curList.includes(id)
+                ? curList.filter(b => b !== id)
+                : [...curList, id];
+            return { ...prev, [targetSeg]: nextList };
+        });
+    };
+
+    const toggleBook = (id) => {
+        toggleBookInSegment(id, activeSegment);
+    };
+
+    const toggleAssignedBook = (id, targetSeg = activeSegment) => {
+        toggleBookInSegment(id, targetSeg);
+        setAssignedBooks(prev => (prev.includes(id) ? prev.filter(b => b !== id) : [...prev, id]));
+    };
+
+    const toggleSegmentEnabled = (segNum) => {
+        setBookValidationError('');
+        setEnabledSegments(prev => {
+            const nextVal = !prev[segNum];
+            const enabledCount = [1, 2, 3, 4, 5].filter(s => (s === segNum ? nextVal : prev[s])).length;
+            if (enabledCount === 0) return prev; // Keep at least 1 segment enabled
+            return { ...prev, [segNum]: nextVal };
+        });
+    };
+
+    const applySegmentCountPreset = (count) => {
+        setBookValidationError('');
+        setEnabledSegments({
+            1: count >= 1,
+            2: count >= 2,
+            3: count >= 3,
+            4: count >= 4,
+            5: count >= 5
+        });
+        if (activeSegment > count) {
+            setActiveSegment(count);
         }
     };
 
-    const toggleAssignedBook = (id) => {
+    const clearSegmentBooks = (segNum) => {
         setChartStats(null);
         setBookValidationError('');
-        if (assignedBooks.includes(id)) {
-            setAssignedBooks(assignedBooks.filter(b => b !== id));
-        } else {
-            setAssignedBooks([...assignedBooks, id]);
-        }
+        setSegmentBooks(prev => ({ ...prev, [segNum]: [] }));
+    };
+
+    const setSegmentPeriod = (segNum, period) => {
+        setSegmentPeriods(prev => ({ ...prev, [segNum]: period }));
+    };
+
+    const toggleSegmentPeriod = (segNum) => {
+        setSegmentPeriods(prev => ({
+            ...prev,
+            [segNum]: prev[segNum] === 'evening' ? 'morning' : 'evening'
+        }));
     };
 
     const getBookTooltip = (book, fallbackCode = '') => {
@@ -572,7 +733,10 @@ const ReadingPlan = () => {
         ? parseInt(enteredDays, 10)
         : (generatedPlan?.numDays || 0);
     const stats = React.useMemo(() => {
-        const allSelectedIds = [...new Set([...selectedBooks, ...assignedBooks])];
+        const segBookIds = [1, 2, 3, 4, 5]
+            .filter(s => enabledSegments[s] || (segmentBooks[s] && segmentBooks[s].length > 0))
+            .flatMap(s => segmentBooks[s] || []);
+        const allSelectedIds = [...new Set([...segBookIds, ...selectedBooks, ...assignedBooks])];
         let bks = allSelectedIds.length;
         let chp = 0;
         let vrs = 0;
@@ -594,8 +758,32 @@ const ReadingPlan = () => {
             formattedArt = `${h}:${m.toString().padStart(2, '0')}H`;
         }
 
-        return { bks, chp, vrs, art: formattedArt };
-    }, [selectedBooks, assignedBooks, chaptersDB]);
+        return { bks, chp, vrs, art: formattedArt, artMins };
+    }, [segmentBooks, enabledSegments, selectedBooks, assignedBooks, chaptersDB]);
+
+    const autoDuration = React.useMemo(() => {
+        const rawD = parseInt(enteredDays, 10) || 0;
+        const rawP = parseInt(enteredPersons, 10) || 0;
+        if ((rawD <= 0 && rawP <= 0) || !(stats.artMins > 0)) {
+            return { hours: 0, minutes: 0, totalMins: 0 };
+        }
+        const numD = rawD > 0 ? rawD : 1;
+        const numP = rawP > 0 ? rawP : 1;
+        const totalRows = rawD > 0 && rawP <= 1 ? numD : numD * numP;
+        const avgMins = Math.max(1, Math.round(stats.artMins / totalRows));
+        return {
+            hours: Math.floor(avgMins / 60),
+            minutes: avgMins % 60,
+            totalMins: avgMins
+        };
+    }, [enteredDays, enteredPersons, stats.artMins]);
+
+    useEffect(() => {
+        if (!isCustomDuration) {
+            setDurationHours(autoDuration.hours);
+            setDurationMinutes(autoDuration.minutes);
+        }
+    }, [autoDuration.hours, autoDuration.minutes, isCustomDuration]);
 
     const displayStats = chartStats || stats;
 
@@ -881,14 +1069,18 @@ const ReadingPlan = () => {
         return rowsOut;
     };
 
-    const splitChaptersByArtAndDuration = (allChaps, totalRows, targetDurationMins, assignedPerRow = []) => {
-        const morningPerRow = Array.from({ length: totalRows }, () => []);
-        const eveningPerRow = Array.from({ length: totalRows }, () => []);
+    const splitChaptersByArtAndDuration = (allChaps, totalRows, targetDurationMins, assignedPerRow = [], numSlotsPerDay = 2) => {
+        const K = Math.max(1, Number(numSlotsPerDay) || 2);
+        const slotsPerRow = Array.from({ length: K }, () => Array.from({ length: totalRows }, () => []));
         if (!allChaps || allChaps.length === 0 || totalRows <= 0) {
-            return { morningPerRow, eveningPerRow };
+            return {
+                slotsPerRow,
+                morningPerRow: slotsPerRow[0] || [],
+                eveningPerRow: slotsPerRow[1] || []
+            };
         }
 
-        const totalSlots = totalRows * 2;
+        const totalSlots = totalRows * K;
         const M = allChaps.length;
         const totalArt = allChaps.reduce((sum, c) => sum + (c.art || 0), 0);
 
@@ -899,7 +1091,7 @@ const ReadingPlan = () => {
         }
 
         const hasDuration = targetDurationMins > 0;
-        const halfDuration = hasDuration ? (targetDurationMins / 2) : (totalArt / totalSlots);
+        const slotBaseDuration = hasDuration ? (targetDurationMins / K) : (totalArt / totalSlots);
         const dailyBuffer = 5; // Buffer of up to +5 minutes per day, added ONLY when needed
 
         const coverAllInSinglePass = M >= totalSlots || !hasDuration || (totalArt >= totalRows * Math.max(2, targetDurationMins - dailyBuffer));
@@ -907,18 +1099,20 @@ const ReadingPlan = () => {
         let currIdx = 0;
 
         for (let s = 0; s < totalSlots; s++) {
-            const rowIdx = Math.floor(s / 2);
-            const isMorning = (s % 2 === 0);
+            const rowIdx = Math.floor(s / K);
+            const slotIdx = s % K;
+            const isFirstSlot = (slotIdx === 0);
             const remSlots = totalSlots - s;
 
-            // Calculate how much of the 5-minute daily buffer is still available for this slot
-            const prevMorningArt = !isMorning
-                ? (morningPerRow[rowIdx] || []).reduce((sum, c) => sum + (c.art || 0), 0)
-                : 0;
-            const morningBufferUsed = !isMorning && hasDuration
-                ? Math.max(0, prevMorningArt - halfDuration)
-                : 0;
-            const availBuffer = hasDuration ? Math.max(0, dailyBuffer - morningBufferUsed) : 0;
+            // Calculate how much of the 5-minute daily buffer is still available for this slot on this day
+            let prevSlotsBufferUsed = 0;
+            if (!isFirstSlot && hasDuration) {
+                for (let prevJ = 0; prevJ < slotIdx; prevJ++) {
+                    const prevArt = (slotsPerRow[prevJ][rowIdx] || []).reduce((sum, c) => sum + (c.art || 0), 0);
+                    prevSlotsBufferUsed += Math.max(0, prevArt - slotBaseDuration);
+                }
+            }
+            const availBuffer = hasDuration ? Math.max(0, dailyBuffer - prevSlotsBufferUsed) : 0;
 
             if (coverAllInSinglePass) {
                 if (currIdx >= M) {
@@ -927,9 +1121,7 @@ const ReadingPlan = () => {
 
                 // Final slot takes all remaining chapters to guarantee 100% coverage of all selected books & chapters
                 if (s === totalSlots - 1) {
-                    const slice = allChaps.slice(currIdx, M);
-                    if (isMorning) morningPerRow[rowIdx] = slice;
-                    else eveningPerRow[rowIdx] = slice;
+                    slotsPerRow[slotIdx][rowIdx] = allChaps.slice(currIdx, M);
                     currIdx = M;
                     continue;
                 }
@@ -940,9 +1132,9 @@ const ReadingPlan = () => {
                 let slotTarget = remArt / remSlots;
                 if (assignedPerRow[rowIdx] && assignedPerRow[rowIdx].length > 0) {
                     const assignedArt = assignedPerRow[rowIdx].reduce((sum, c) => sum + (c.art || 0), 0);
-                    const halfRemTarget = remArt / remSlots;
-                    if (isMorning && assignedArt > 0 && assignedArt < halfRemTarget * 0.5) {
-                        slotTarget = Math.max(1, halfRemTarget - (assignedArt * 0.5));
+                    const baseRemTarget = remArt / remSlots;
+                    if (isFirstSlot && assignedArt > 0 && assignedArt < baseRemTarget * 0.5) {
+                        slotTarget = Math.max(1, baseRemTarget - (assignedArt * 0.5));
                     }
                 }
 
@@ -950,7 +1142,7 @@ const ReadingPlan = () => {
                 const maxEndIdx = remChaps >= remSlots ? (M - (remSlots - 1) - 1) : (M - 1);
 
                 // Step 1: Fit chapters within the base duration (without buffer)
-                const baseCap = hasDuration ? Math.max(halfDuration, slotTarget) : slotTarget;
+                const baseCap = hasDuration ? Math.max(slotBaseDuration, slotTarget) : slotTarget;
                 let bestEndIdx = currIdx;
                 let minDiff = Math.abs((allChaps[currIdx].art || 0) - slotTarget);
 
@@ -968,9 +1160,7 @@ const ReadingPlan = () => {
                     }
                 }
 
-                // Step 2: Add buffer (up to +5 mins on the day) ONLY if needed:
-                // (a) To finish the remaining chapters of the current book when base duration is not sufficient, OR
-                // (b) When one more chapter is required to meet slotTarget and fits within base + buffer
+                // Step 2: Add buffer (up to +5 mins on the day) ONLY if needed
                 if (hasDuration && availBuffer > 0 && bestEndIdx < maxEndIdx) {
                     const curBookCode = allChaps[bestEndIdx].shortCode || allChaps[bestEndIdx].bookName;
                     let bookEndIdx = bestEndIdx;
@@ -984,28 +1174,23 @@ const ReadingPlan = () => {
                     const artToBookEnd = prefixArt[bookEndIdx + 1] - prefixArt[currIdx];
                     if (
                         bookEndIdx > bestEndIdx &&
-                        artToBookEnd > halfDuration &&
-                        artToBookEnd <= halfDuration + availBuffer
+                        artToBookEnd > slotBaseDuration &&
+                        artToBookEnd <= slotBaseDuration + availBuffer
                     ) {
-                        // Base duration wasn't sufficient to complete the book's chapters, but +5m buffer completes it
                         bestEndIdx = bookEndIdx;
                     } else {
                         const nextIdx = bestEndIdx + 1;
                         const nextArt = prefixArt[nextIdx + 1] - prefixArt[currIdx];
                         const nextDiff = Math.abs(nextArt - slotTarget);
-                        if (nextDiff < minDiff && nextArt <= halfDuration + Math.min(2.5, availBuffer)) {
+                        if (nextDiff < minDiff && nextArt <= slotBaseDuration + Math.min(2.5, availBuffer)) {
                             bestEndIdx = nextIdx;
                         }
                     }
                 }
 
-                const slice = allChaps.slice(currIdx, bestEndIdx + 1);
-                if (isMorning) morningPerRow[rowIdx] = slice;
-                else eveningPerRow[rowIdx] = slice;
+                slotsPerRow[slotIdx][rowIdx] = allChaps.slice(currIdx, bestEndIdx + 1);
                 currIdx = bestEndIdx + 1;
             } else {
-                // Fewer chapters than slots: allocate strictly within halfDuration,
-                // and add up to +5m buffer ONLY if needed to complete the remaining chapters of the book/selection
                 if (currIdx >= M) {
                     currIdx = 0;
                 }
@@ -1021,23 +1206,20 @@ const ReadingPlan = () => {
                         slotChaps.push(ch);
                         accArt += chArt;
                         currIdx = (currIdx + 1) % M;
-                        if (accArt >= halfDuration || currIdx === 0) break;
+                        if (accArt >= slotBaseDuration || currIdx === 0) break;
                         continue;
                     }
 
                     const nextArt = accArt + chArt;
 
-                    // Standard check: fits within base halfDuration without any buffer
-                    if (nextArt <= halfDuration) {
+                    if (nextArt <= slotBaseDuration) {
                         slotChaps.push(ch);
                         accArt = nextArt;
                         currIdx = (currIdx + 1) % M;
-                        if (currIdx === 0 || accArt >= halfDuration) break;
+                        if (currIdx === 0 || accArt >= slotBaseDuration) break;
                         continue;
                     }
 
-                    // Buffer check: ONLY add buffer (up to +5 mins) if base duration is not sufficient
-                    // to complete the remaining chapter(s) of the current book / chapter range
                     const curBookCode = ch.shortCode || ch.bookName;
                     let remBookArt = 0;
                     let remBookCount = 0;
@@ -1051,7 +1233,7 @@ const ReadingPlan = () => {
                         tempIdx++;
                     }
 
-                    if (remBookCount > 0 && (accArt + remBookArt) <= (halfDuration + availBuffer)) {
+                    if (remBookCount > 0 && (accArt + remBookArt) <= (slotBaseDuration + availBuffer)) {
                         for (let k = 0; k < remBookCount && slotChaps.length < M; k++) {
                             const remCh = allChaps[currIdx];
                             slotChaps.push(remCh);
@@ -1062,125 +1244,203 @@ const ReadingPlan = () => {
                     break;
                 }
 
-                if (isMorning) morningPerRow[rowIdx] = slotChaps;
-                else eveningPerRow[rowIdx] = slotChaps;
+                slotsPerRow[slotIdx][rowIdx] = slotChaps;
             }
         }
 
-        return { morningPerRow, eveningPerRow };
+        return {
+            slotsPerRow,
+            morningPerRow: slotsPerRow[0] || [],
+            eveningPerRow: slotsPerRow[1] || []
+        };
     };
 
     const handleSubmit = () => {
         setDayValidationError('');
         setBookValidationError('');
+        setWeekdayValidationError('');
 
-        if (selectedBooks.length === 0 && assignedBooks.length === 0) {
-            setBookValidationError('Please select at least one book.');
+        if (selectedWeekdays.length === 0) {
+            setWeekdayValidationError('Please select at least 1 training day for the week.');
+            return;
+        }
+        if (selectedWeekdays.length !== daysPerWeek) {
+            setWeekdayValidationError(
+                `Please select ${daysPerWeek} ${daysPerWeek === 1 ? 'day' : 'days'} for the week (currently ${selectedWeekdays.length} selected).`
+            );
+            return;
+        }
+
+        const checkedSegNums = [1, 2, 3, 4, 5].filter(
+            s => enabledSegments[s] || (segmentBooks[s] && segmentBooks[s].length > 0)
+        );
+        const totalSegBookCount = [1, 2, 3, 4, 5].reduce(
+            (sum, s) => sum + ((segmentBooks[s] && segmentBooks[s].length) || 0),
+            0
+        );
+
+        if (totalSegBookCount === 0 && selectedBooks.length === 0 && assignedBooks.length === 0) {
+            setBookValidationError('Please select at least one book in your segments.');
             return;
         }
 
         const rawDays = parseInt(enteredDays);
         const rawPersons = parseInt(enteredPersons);
-        const targetDurationMins = (durationHours * 60) + durationMinutes;
+        const manualDurationMins = (durationHours * 60) + durationMinutes;
+        const targetDurationMins = isCustomDuration ? manualDurationMins : 0;
 
-        if ((!rawDays || rawDays <= 0) && (!rawPersons || rawPersons <= 0) && targetDurationMins <= 0) {
+        if ((!rawDays || rawDays <= 0) && (!rawPersons || rawPersons <= 0) && manualDurationMins <= 0) {
             setDayValidationError('Please enter Number of Days, Number of Person, or Duration.');
             return;
         }
 
-        // Resolve selected main books (sorted in canonical Bible order) and assigned books (in selection order)
-        let mainBookObjs = selectedBooks
-            .map(id => booksDB.find(b => b.id === id))
-            .filter(Boolean)
-            .sort((a, b) => getCanonicalOrderIndex(a) - getCanonicalOrderIndex(b));
+        // Build per-segment book object lists (1..5)
+        const rawSegObjs = { 1: [], 2: [], 3: [], 4: [], 5: [] };
+        [1, 2, 3, 4, 5].forEach(s => {
+            if (!enabledSegments[s] && !(segmentBooks[s] && segmentBooks[s].length > 0)) return;
+            const ids = segmentBooks[s] || [];
+            rawSegObjs[s] = ids
+                .map(id => booksDB.find(b => b.id === id))
+                .filter(Boolean)
+                .sort((a, b) => getCanonicalOrderIndex(a) - getCanonicalOrderIndex(b));
+        });
 
-        let assignedBookObjs = assignedBooks
-            .map(id => booksDB.find(b => b.id === id))
-            .filter(Boolean);
+        // Fallback if legacy selectedBooks / assignedBooks were used without segmentBooks
+        if (totalSegBookCount === 0 && (selectedBooks.length > 0 || assignedBooks.length > 0)) {
+            rawSegObjs[3] = selectedBooks
+                .map(id => booksDB.find(b => b.id === id))
+                .filter(Boolean)
+                .sort((a, b) => getCanonicalOrderIndex(a) - getCanonicalOrderIndex(b));
+            const legacyAssigned = assignedBooks.map(id => booksDB.find(b => b.id === id)).filter(Boolean);
+            if (legacyAssigned[0]) rawSegObjs[1] = [legacyAssigned[0]];
+            if (legacyAssigned[1]) rawSegObjs[2] = legacyAssigned.slice(1);
+        }
 
-        // Smartly determine the two Regular Books vs Other Books across all selection workflows:
-        // 1. If user picked 1-2 books in main grid and >2 books in Other Books modal, swap them
-        if (mainBookObjs.length > 0 && mainBookObjs.length <= 2 && assignedBookObjs.length > 2) {
-            const temp = mainBookObjs;
-            mainBookObjs = assignedBookObjs.sort((a, b) => getCanonicalOrderIndex(a) - getCanonicalOrderIndex(b));
-            assignedBookObjs = temp;
-        } else if (mainBookObjs.length === 0 && assignedBookObjs.length > 2) {
-            // 2. If user selected everything inside Frequently Assigned / Other Books modals without touching top grid
-            const proIdx = assignedBookObjs.findIndex(b => isBookMatch('PRO', b));
-            // Prefer canonical 150-chapter Psalms ('PSA') if present, otherwise fallback to Psalm subset
-            const fullPsaIdx = assignedBookObjs.findIndex(b => isBookMatch('PSA', b));
-            const subPsaIdx = assignedBookObjs.findIndex(b => (b.name || '').toUpperCase().includes('PSALM') || (b.name || '').toUpperCase().includes('DAVID') || (b.name || '').includes('119'));
-            const psaIdx = fullPsaIdx !== -1 ? fullPsaIdx : subPsaIdx;
-            if (proIdx !== -1 && psaIdx !== -1 && proIdx !== psaIdx) {
-                const reg1 = assignedBookObjs[proIdx];
-                const reg2 = assignedBookObjs[psaIdx];
-                mainBookObjs = assignedBookObjs
-                    .filter(b => b.id !== reg1.id && b.id !== reg2.id && !(fullPsaIdx !== -1 && ((b.name || '').includes('119') || (b.name || '').toUpperCase().includes('DAVID'))))
-                    .sort((a, b) => getCanonicalOrderIndex(a) - getCanonicalOrderIndex(b));
-                assignedBookObjs = [reg1, reg2];
-            } else {
-                const reg = assignedBookObjs.slice(0, 2);
-                const regIds = new Set(reg.map(b => b.id));
-                mainBookObjs = assignedBookObjs
-                    .filter(b => !regIds.has(b.id))
-                    .sort((a, b) => getCanonicalOrderIndex(a) - getCanonicalOrderIndex(b));
-                assignedBookObjs = reg;
-            }
-        } else if (assignedBookObjs.length === 0 && mainBookObjs.length > 4) {
-            // 3. If user selected many/all books in main grid and didn't pick separate regular books,
-            // automatically extract PRO and PSA if present as the 2 regular books
-            const proBook = mainBookObjs.find(b => isBookMatch('PRO', b));
-            const psaBook = mainBookObjs.find(b => isBookMatch('PSA', b));
-            if (proBook && psaBook) {
-                assignedBookObjs = [proBook, psaBook];
+        // Auto-distribute when user selected a multi-book pool (e.g. "All the Books") in one segment
+        // and enabled other segments (2, 3, 4, or 5 segments) that are currently empty
+        const nonEmptySegs = [1, 2, 3, 4, 5].filter(s => rawSegObjs[s].length > 0);
+        if (nonEmptySegs.length === 1 && checkedSegNums.length > 1) {
+            const poolSeg = nonEmptySegs[0];
+            let pool = [...rawSegObjs[poolSeg]];
+            if (pool.length >= checkedSegNums.length) {
+                rawSegObjs[poolSeg] = [];
+                if (checkedSegNums.length === 2 && !checkedSegNums.some(s => s >= 3)) {
+                    // 2-segment mode (SEG 1 & SEG 2): if 2 books, 1 per segment; if >2 books, extract PRO (or split pool across SEG 1 & SEG 2)
+                    const proIdx = pool.findIndex(b => isBookMatch('PRO', b));
+                    if (pool.length === 2) {
+                        rawSegObjs[checkedSegNums[0]] = [pool[0]];
+                        rawSegObjs[checkedSegNums[1]] = [pool[1]];
+                    } else if (proIdx !== -1) {
+                        rawSegObjs[checkedSegNums[0]] = [pool[proIdx]];
+                        pool.splice(proIdx, 1);
+                        rawSegObjs[checkedSegNums[1]] = pool;
+                    } else {
+                        const mid = Math.max(1, Math.floor(pool.length / 2));
+                        rawSegObjs[checkedSegNums[0]] = pool.slice(0, mid);
+                        rawSegObjs[checkedSegNums[1]] = pool.slice(mid);
+                    }
+                } else {
+                    // Extract PRO for Segment 1 if Segment 1 is checked
+                    if (checkedSegNums.includes(1)) {
+                        const proIdx = pool.findIndex(b => isBookMatch('PRO', b));
+                        if (proIdx !== -1) {
+                            rawSegObjs[1] = [pool[proIdx]];
+                            pool.splice(proIdx, 1);
+                        } else if (!checkedSegNums.some(s => s >= 3)) {
+                            rawSegObjs[1] = [pool.shift()];
+                        }
+                    }
+                    // Extract PSA for Segment 2 if Segment 2 is checked and we have >= 3 checked segments (or only Seg 1 & 2)
+                    if (checkedSegNums.includes(2) && pool.length > 1) {
+                        const fullPsaIdx = pool.findIndex(b => isBookMatch('PSA', b));
+                        const subPsaIdx = pool.findIndex(
+                            b =>
+                                (b.name || '').toUpperCase().includes('PSALM') ||
+                                (b.name || '').toUpperCase().includes('DAVID') ||
+                                (b.name || '').includes('119')
+                        );
+                        const psaIdx = fullPsaIdx !== -1 ? fullPsaIdx : subPsaIdx;
+                        if (psaIdx !== -1 && (checkedSegNums.length >= 3 || !checkedSegNums.some(s => s >= 3))) {
+                            const psaObj = pool[psaIdx];
+                            rawSegObjs[2] = [psaObj];
+                            pool = pool.filter(
+                                b =>
+                                    b.id !== psaObj.id &&
+                                    !(
+                                        fullPsaIdx !== -1 &&
+                                        ((b.name || '').includes('119') || (b.name || '').toUpperCase().includes('DAVID'))
+                                    )
+                            );
+                        }
+                    }
+                    // Put the remaining pool into the first checked main segment (or back into poolSeg)
+                    const firstMainSeg = checkedSegNums.find(s => s >= 3) || poolSeg;
+                    rawSegObjs[firstMainSeg] = [...rawSegObjs[firstMainSeg], ...pool];
+                }
             }
         }
 
-        // If full 150-chapter Psalms is in mainBookObjs while a subset Psalm (119 / David) was picked in assignedBookObjs,
-        // upgrade the regular book to full 150-chapter Psalms so all 150 chapters of Psalms are covered across the plan
-        const fullPsaInMain = mainBookObjs.find(b => isBookMatch('PSA', b));
-        if (fullPsaInMain && assignedBookObjs.length > 0) {
-            const hasFullPsaAssigned = assignedBookObjs.some(b => isBookMatch('PSA', b));
-            const subsetIdx = assignedBookObjs.findIndex(b =>
-                !isBookMatch('PSA', b) &&
-                ((b.name || '').toUpperCase().includes('PSALM') || (b.name || '').toUpperCase().includes('DAVID') || (b.name || '').includes('119'))
-            );
-            if (!hasFullPsaAssigned && subsetIdx !== -1) {
-                assignedBookObjs[subsetIdx] = fullPsaInMain;
+        // Remove duplicate PRO / PSA from multi-book main segments (3..5) if PRO / PSA are already in Segment 1 or Segment 2
+        const regIds = new Set([...rawSegObjs[1], ...rawSegObjs[2]].map(b => b.id));
+        const hasProInReg = [...rawSegObjs[1], ...rawSegObjs[2]].some(b => isBookMatch('PRO', b));
+        const hasFullPsaInReg = [...rawSegObjs[1], ...rawSegObjs[2]].some(b => isBookMatch('PSA', b));
+
+        [3, 4, 5].forEach(s => {
+            if (rawSegObjs[s].length > 2 && regIds.size > 0) {
+                const filtered = rawSegObjs[s].filter(b => {
+                    if (regIds.has(b.id)) return false;
+                    if (hasProInReg && isBookMatch('PRO', b)) return false;
+                    if (
+                        hasFullPsaInReg &&
+                        (isBookMatch('PSA', b) ||
+                            (b.name || '').includes('119') ||
+                            (b.name || '').toUpperCase().includes('DAVID'))
+                    ) {
+                        return false;
+                    }
+                    return true;
+                });
+                if (filtered.length > 0) {
+                    rawSegObjs[s] = filtered;
+                }
             }
-        }
+        });
 
-        // Remove chosen Regular Books from Other Books (Morning/Evening) so they are not duplicated
-        if (assignedBookObjs.length > 0 && mainBookObjs.length > 0) {
-            const assignedIdSet = new Set(assignedBookObjs.map(b => b.id));
-            const hasFullPsa = assignedBookObjs.some(b => isBookMatch('PSA', b));
-            const hasPro = assignedBookObjs.some(b => isBookMatch('PRO', b));
+        const segInfosMap = {
+            1: rawSegObjs[1].map(getBookDisplayInfo),
+            2: rawSegObjs[2].map(getBookDisplayInfo),
+            3: rawSegObjs[3].map(getBookDisplayInfo),
+            4: rawSegObjs[4].map(getBookDisplayInfo),
+            5: rawSegObjs[5].map(getBookDisplayInfo)
+        };
 
-            const filteredMain = mainBookObjs.filter(b => {
-                if (assignedIdSet.has(b.id)) return false;
-                if (hasPro && isBookMatch('PRO', b)) return false;
-                if (hasFullPsa && (isBookMatch('PSA', b) || (b.name || '').includes('119') || (b.name || '').toUpperCase().includes('DAVID'))) return false;
-                return true;
-            });
-            if (filteredMain.length > 0) {
-                mainBookObjs = filteredMain;
-            }
-        }
+        const hasSeg1 = segInfosMap[1].length > 0;
+        const hasSeg2 = segInfosMap[2].length > 0;
 
-        // Order Regular Books so that if PRO and PSA are both selected, PRO is Regular Book 1 and PSA is Regular Book 2 (matching PDF)
-        let orderedAssignedObjs = [...assignedBookObjs];
-        if (orderedAssignedObjs.length >= 2) {
-            const proIdx = orderedAssignedObjs.findIndex(b => isBookMatch('PRO', b));
-            if (proIdx === 1) {
-                orderedAssignedObjs = [orderedAssignedObjs[1], orderedAssignedObjs[0], ...orderedAssignedObjs.slice(2)];
-            }
-        }
+        // Determine active main segments among 3, 4, 5
+        const checkedMainSegs = [3, 4, 5].filter(s => enabledSegments[s] || segInfosMap[s].length > 0);
+        const nonEmptyMainSegs = [3, 4, 5].filter(s => segInfosMap[s].length > 0);
 
-        const mainInfos = mainBookObjs.map(getBookDisplayInfo);
-        const assignedInfos = orderedAssignedObjs.map(getBookDisplayInfo);
+        // If user selected a pool of books in 1 main segment and enabled additional main segments (e.g. SEG 3, 4, 5),
+        // split that pool across all checkedMainSegs; otherwise each non-empty main segment uses its own selected books
+        const useSharedMainPool =
+            nonEmptyMainSegs.length === 1 &&
+            checkedMainSegs.length > 1 &&
+            segInfosMap[nonEmptyMainSegs[0]].reduce((sum, info) => sum + info.chapters.length, 0) > 1;
 
-        const regBook1Infos = assignedInfos.length >= 1 ? [assignedInfos[0]] : [];
-        const regBook2Infos = assignedInfos.length >= 2 ? assignedInfos.slice(1) : [];
+        const activeMainSegNums = useSharedMainPool ? checkedMainSegs : nonEmptyMainSegs;
+        const mainSlotCount = activeMainSegNums.length;
+
+        const activeSegmentNums = [
+            ...(hasSeg1 ? [1] : []),
+            ...(hasSeg2 ? [2] : []),
+            ...activeMainSegNums
+        ];
+
+        const regBook1Infos = segInfosMap[1];
+        const regBook2Infos = segInfosMap[2];
+        const mainInfos = nonEmptyMainSegs.flatMap(s => segInfosMap[s]);
+        const assignedInfos = [...regBook1Infos, ...regBook2Infos];
 
         const mainAllChaps = mainInfos.flatMap(info => info.chapters);
         const assignedAllChaps = assignedInfos.flatMap(info => info.chapters);
@@ -1195,7 +1455,6 @@ const ReadingPlan = () => {
         if ((!rawDays || rawDays <= 0) && (!rawPersons || rawPersons <= 0) && targetDurationMins > 0) {
             const combinedArt = mainTotalArt + assignedTotalArt;
             const baseDays = Math.max(1, Math.floor(combinedArt / targetDurationMins));
-            // Only add an extra day if the remaining reading time exceeds the +5 minute daily buffer
             numDays = combinedArt <= baseDays * (targetDurationMins + 5)
                 ? baseDays
                 : Math.max(1, Math.ceil(combinedArt / targetDurationMins));
@@ -1206,31 +1465,48 @@ const ReadingPlan = () => {
             ? numDays
             : (numDays * numPersons);
 
-        // Distribute Regular Book 1 and Regular Book 2 across totalRows
-        const reg1PerRow = distributeRegularBookAcrossRows(regBook1Infos, totalRows);
-        const reg2PerRow = distributeRegularBookAcrossRows(regBook2Infos, totalRows);
+        // Distribute Segment 1 and Segment 2 across totalRows
+        const reg1PerRow = hasSeg1
+            ? distributeRegularBookAcrossRows(regBook1Infos, totalRows)
+            : Array.from({ length: totalRows }, () => []);
+        const reg2PerRow = hasSeg2
+            ? distributeRegularBookAcrossRows(regBook2Infos, totalRows)
+            : Array.from({ length: totalRows }, () => []);
 
         const combinedAssignedPerRow = Array.from({ length: totalRows }, (_, r) => [
             ...(reg1PerRow[r] || []),
             ...(reg2PerRow[r] || [])
         ]);
 
-        // Segregate Other Books across Morning & Evening based on selected Duration and Chapter ART (+5 min buffer only when needed)
-        const { morningPerRow, eveningPerRow } = splitChaptersByArtAndDuration(
-            mainAllChaps,
-            totalRows,
-            targetDurationMins,
-            combinedAssignedPerRow
-        );
+        // Distribute Main Segments (Segments 3, 4, 5)
+        let mainSlotsPerRow = [];
+        if (mainSlotCount > 0) {
+            if (useSharedMainPool || mainSlotCount === 1) {
+                const { slotsPerRow } = splitChaptersByArtAndDuration(
+                    mainAllChaps,
+                    totalRows,
+                    targetDurationMins,
+                    combinedAssignedPerRow,
+                    mainSlotCount
+                );
+                mainSlotsPerRow = slotsPerRow;
+            } else {
+                // Each active main segment (e.g. SEG 3, SEG 4, SEG 5) has its own explicitly chosen books
+                mainSlotsPerRow = activeMainSegNums.map(segNum =>
+                    distributeRegularBookAcrossRows(segInfosMap[segNum], totalRows)
+                );
+            }
+        }
 
         const reg1TotalChaps = regBook1Infos.reduce((s, b) => s + b.chapters.length, 0);
+        const baseStartDate = selectedDate instanceof Date && !isNaN(selectedDate) ? selectedDate : new Date();
+        const scheduledDates = generateScheduledDates(baseStartDate, selectedWeekdays, totalRows);
+        const weekdayInitials = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
         const allDayItems = [];
         for (let r = 0; r < totalRows; r++) {
             const r1Chaps = reg1PerRow[r] || [];
             const r2Chaps = reg2PerRow[r] || [];
-            const mChaps = morningPerRow[r] || [];
-            const eChaps = eveningPerRow[r] || [];
 
             const m1b = formatChapterRangeList(r1Chaps, true);
             const r1Art = r1Chaps.reduce((s, c) => s + (c.art || 0), 0);
@@ -1245,36 +1521,57 @@ const ReadingPlan = () => {
             const r2MinsRound = r2Chaps.length > 0 ? Math.max(1, Math.round(r2Art)) : 0;
             const m2t = r2Chaps.length > 0 ? `${r2MinsRound}m` : '';
 
-            const m3b_morning = formatChapterRangeList(mChaps, true);
-            const m3b_evening = formatChapterRangeList(eChaps, true);
+            const rowMainSlots = activeMainSegNums.map((segNum, slotIdx) => {
+                const slotChaps = (mainSlotsPerRow[slotIdx] && mainSlotsPerRow[slotIdx][r]) || [];
+                const bookText = formatChapterRangeList(slotChaps, true);
+                const rawSlotArt = slotChaps.reduce((s, c) => s + (c.art || 0), 0);
+                const slotPeriod = segmentPeriods[segNum] || (slotIdx === 0 ? 'morning' : 'evening');
+                // Add r1Art to slot 0 and r2Art to slot 1 (or both to slot 0 if only 1 main slot exists)
+                let extraRegArt = 0;
+                if (slotIdx === 0) {
+                    extraRegArt = mainSlotCount === 1 ? (r1Art + r2Art) : r1Art;
+                } else if (slotIdx === 1) {
+                    extraRegArt = r2Art;
+                }
+                const slotMin = slotChaps.length > 0 ? Math.max(1, Math.round(rawSlotArt + extraRegArt)) : 0;
+                const timeText = slotChaps.length > 0 ? `${slotMin}m` : '';
+                return {
+                    segNum,
+                    period: slotPeriod,
+                    chaps: slotChaps,
+                    bookText,
+                    timeText,
+                    artMins: slotMin
+                };
+            });
 
-            const rawMorningArt = mChaps.reduce((s, c) => s + (c.art || 0), 0);
-            const morningMin = mChaps.length > 0 ? Math.max(1, Math.round(rawMorningArt + r1Art)) : 0;
+            const m3b_morning = rowMainSlots[0]?.bookText || '';
+            const m3t_morning = rowMainSlots[0]?.timeText || '';
+            const m3b_evening = rowMainSlots[1]?.bookText || '';
+            const m3t_evening = rowMainSlots[1]?.timeText || '';
+            const m3b_slot3 = rowMainSlots[2]?.bookText || '';
+            const m3t_slot3 = rowMainSlots[2]?.timeText || '';
 
-            const rawEveningArt = eChaps.reduce((s, c) => s + (c.art || 0), 0);
-            const eveningMin = eChaps.length > 0 ? Math.max(1, Math.round(rawEveningArt + r2Art)) : 0;
+            const allMainRowChaps = rowMainSlots.flatMap(sl => sl.chaps);
+            const dayChaps = r1Chaps.length + r2Chaps.length + allMainRowChaps.length;
+            const dayVerses = [...r1Chaps, ...r2Chaps, ...allMainRowChaps].reduce((s, c) => s + (c.verseCount || 0), 0);
 
-            const m3t_morning = mChaps.length > 0 ? `${morningMin}m` : '';
-            const m3t_evening = eChaps.length > 0 ? `${eveningMin}m` : '';
-
-            const dayChaps = r1Chaps.length + r2Chaps.length + mChaps.length + eChaps.length;
-            const dayVerses = [...r1Chaps, ...r2Chaps, ...mChaps, ...eChaps].reduce((s, c) => s + (c.verseCount || 0), 0);
-
-            const otherDayMins = morningMin + eveningMin;
+            const otherDayMins = rowMainSlots.reduce((s, sl) => s + (sl.artMins || 0), 0);
             const dayArtMins = otherDayMins > 0 ? otherDayMins : Math.round(r1Art + r2MinsRound);
             const dayArtStr = formatChartTime(dayArtMins, 'Hm');
 
-            const baseStartDate = selectedDate instanceof Date && !isNaN(selectedDate) ? selectedDate : new Date();
-            const rowDate = new Date(baseStartDate.getFullYear(), baseStartDate.getMonth(), baseStartDate.getDate() + r);
+            const rowDate = scheduledDates[r] || new Date(baseStartDate.getFullYear(), baseStartDate.getMonth(), baseStartDate.getDate() + r);
             const dateNum = rowDate.getDate();
-            const weekdayInitials = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
             const dateInit = weekdayInitials[rowDate.getDay()];
             const dateLabel = `${dateNum}-${dateInit}`;
+            const isoDate = formatIsoDate(rowDate);
 
             allDayItems.push({
                 id: r + 1,
                 dayIndex: r + 1,
                 dateLabel,
+                isoDate,
+                weekdayIndex: rowDate.getDay(),
                 m1b,
                 m1t,
                 m1Mins: r1Art,
@@ -1283,8 +1580,17 @@ const ReadingPlan = () => {
                 m2Mins: r2MinsRound,
                 m3b_morning,
                 m3b_evening,
+                m3b_slot3,
                 m3t_morning,
                 m3t_evening,
+                m3t_slot3,
+                mainSlots: rowMainSlots.map(sl => ({
+                    segNum: sl.segNum,
+                    period: sl.period,
+                    bookText: sl.bookText,
+                    timeText: sl.timeText,
+                    artMins: sl.artMins
+                })),
                 m3Mins: otherDayMins,
                 chap: dayChaps,
                 verse: dayVerses,
@@ -1293,11 +1599,12 @@ const ReadingPlan = () => {
             });
         }
 
-        // Group into weeks of 5 days per week (TEAM / WEEK - 1 .. N)
-        const numWeeks = Math.ceil(totalRows / 5);
+        // Group into weeks of selected daysPerWeek (TEAM / WEEK - 1 .. N)
+        const chunkSize = Math.max(1, selectedWeekdays.length);
+        const numWeeks = Math.ceil(totalRows / chunkSize);
         const chunks = [];
         for (let w = 0; w < numWeeks; w++) {
-            const weekDays = allDayItems.slice(w * 5, (w + 1) * 5);
+            const weekDays = allDayItems.slice(w * chunkSize, (w + 1) * chunkSize);
             const m1TotalMins = Math.round(weekDays.reduce((s, d) => s + (d.m1Mins || 0), 0));
             const m2TotalMins = Math.round(weekDays.reduce((s, d) => s + (d.m2Mins || 0), 0));
             const m3TotalMins = Math.round(weekDays.reduce((s, d) => s + (d.m3Mins || 0), 0));
@@ -1336,7 +1643,15 @@ const ReadingPlan = () => {
         }
 
         // Calculate Grand Totals matching the PDF footer
-        const uniqueAllInfos = [...assignedInfos, ...mainInfos];
+        const uniqueAllInfos = [];
+        const seenBookCodes = new Set();
+        [...assignedInfos, ...mainInfos].forEach(info => {
+            const key = `${info.code}_${info.headerName}`;
+            if (!seenBookCodes.has(key)) {
+                seenBookCodes.add(key);
+                uniqueAllInfos.push(info);
+            }
+        });
         const uniqueTotalChapters = uniqueAllInfos.reduce((s, info) => s + info.chapters.length, 0);
         const uniqueTotalVerses = uniqueAllInfos.reduce(
             (s, info) => s + info.chapters.reduce((cs, c) => cs + (c.verseCount || 0), 0),
@@ -1361,6 +1676,8 @@ const ReadingPlan = () => {
         const newGeneratedPlan = {
             numDays: resolvedPlanDays,
             numPersons: rawPersons > 0 ? rawPersons : null,
+            daysPerWeek: chunkSize,
+            selectedWeekdays: [...selectedWeekdays],
             durationText: formattedDuration || null,
             selectedDateText: formattedSelectedDate,
             selectedTimeText: formattedSelectedTime,
@@ -1372,6 +1689,14 @@ const ReadingPlan = () => {
             footerPhaseText: `MODULE ${resolvedMdl} - FACET ${resolvedFct}: PHASE - ${resolvedPhs}/${maxPhasesCount}`,
             bkArBks: bkArStats.bks,
             bkArArt: resolvedBkArArt,
+            activeSegmentNums,
+            segmentCount: activeSegmentNums.length,
+            hasSeg1,
+            hasSeg2,
+            mainSlotCount,
+            seg1Period: segmentPeriods[1] || 'morning',
+            seg2Period: segmentPeriods[2] || 'morning',
+            segmentPeriods,
             chunks,
             rows: allDayItems,
             grandTotalChapters: uniqueTotalChapters,
@@ -1433,6 +1758,8 @@ const ReadingPlan = () => {
                 bkArArt: planToSave.bkArArt,
                 numDays: planToSave.numDays,
                 numPersons: planToSave.numPersons,
+                daysPerWeek: planToSave.daysPerWeek || daysPerWeek,
+                selectedWeekdays: planToSave.selectedWeekdays || selectedWeekdays,
                 durationText: planToSave.durationText,
                 selectedDateText: dateStr,
                 selectedTimeText: timeStr,
@@ -1588,20 +1915,41 @@ const ReadingPlan = () => {
             // Find the matching book in booksDB using the robust matcher
             const book = booksDB.find(b => isBookMatch(bookCode, b));
 
-            const activeList = isAssignedMode ? assignedBooks : selectedBooks;
+            const curSegList = segmentBooks[activeSegment] || [];
             const toggleFn = isAssignedMode ? toggleAssignedBook : toggleBook;
-            const isSelected = book ? activeList.includes(book.id) : false;
+            const isSelectedInActive = book ? curSegList.includes(book.id) : false;
+            const assignedSegNums = book
+                ? [1, 2, 3, 4, 5].filter(s => (enabledSegments[s] || (segmentBooks[s] && segmentBooks[s].length > 0)) && (segmentBooks[s] || []).includes(book.id))
+                : [];
+            const isSelectedInOtherSeg = !isSelectedInActive && assignedSegNums.length > 0;
             const tooltipText = getBookTooltip(book, bookCode);
 
             return (
                 <div
                     key={`${isAssignedMode ? 'assigned' : 'main'}_${bookCode}`}
-                    className={`book-tooltip-item border border-[#d3c09b] rounded-[5px] flex items-center justify-center py-2 text-center text-xs sm:text-sm font-bold font-serif tracking-widest cursor-pointer shadow-md transition-all w-[calc(25%-0.5rem)] sm:w-[calc(20%-0.5rem)] ${isSelected ? `${colors.bg} ${colors.activeText} shadow-inner` : `bg-[#fbf6ec] hover:bg-[#f0e4cd] ${colors.text}`}`}
+                    className={`book-tooltip-item relative border rounded-[5px] flex items-center justify-center py-2 text-center text-xs sm:text-sm font-bold font-serif tracking-widest cursor-pointer shadow-md transition-all w-[calc(25%-0.5rem)] sm:w-[calc(20%-0.5rem)] ${
+                        isSelectedInActive
+                            ? `${colors.bg} ${colors.activeText} border-[#d3c09b] shadow-inner`
+                            : isSelectedInOtherSeg
+                                ? `bg-[#efe4cc] hover:bg-[#e5d5b5] ${colors.text} border-[#0B2149] ring-1 ring-[#0B2149]/40`
+                                : `bg-[#fbf6ec] hover:bg-[#f0e4cd] ${colors.text} border-[#d3c09b]`
+                    }`}
                     onClick={() => book && toggleFn(book.id)}
                     data-pr-tooltip={tooltipText}
                     title={tooltipText}
                 >
-                    {bookCode}
+                    <span>{bookCode}</span>
+                    {showEditSegments && assignedSegNums.length > 0 && (
+                        <span
+                            className={`absolute -top-1.5 -right-1 px-1 py-0 rounded text-[8px] font-sans font-black leading-tight shadow-sm ${
+                                isSelectedInActive
+                                    ? 'bg-[#ffd700] text-[#0B2149]'
+                                    : 'bg-[#0B2149] text-white'
+                            }`}
+                        >
+                            {assignedSegNums.map(s => `S${s}`).join(',')}
+                        </span>
+                    )}
                 </div>
             );
         });
@@ -1689,42 +2037,246 @@ const ReadingPlan = () => {
                             .map(b => b.id);
                         const allBookIds = [...otBookIds, ...ntBookIds];
 
-                        const isAllOtSelected = otBookIds.length > 0 && otBookIds.every(id => selectedBooks.includes(id));
-                        const isAllNtSelected = ntBookIds.length > 0 && ntBookIds.every(id => selectedBooks.includes(id));
-                        const isAllBooksSelected = allBookIds.length > 0 && allBookIds.every(id => selectedBooks.includes(id));
+                        const curSegBooks = segmentBooks[activeSegment] || [];
+                        const isAllOtSelected = otBookIds.length > 0 && otBookIds.every(id => curSegBooks.includes(id));
+                        const isAllNtSelected = ntBookIds.length > 0 && ntBookIds.every(id => curSegBooks.includes(id));
+                        const isAllBooksSelected = allBookIds.length > 0 && allBookIds.every(id => curSegBooks.includes(id));
+
+                        const enabledSegList = [1, 2, 3, 4, 5].filter(
+                            s => enabledSegments[s] || (segmentBooks[s] && segmentBooks[s].length > 0)
+                        );
+                        const activeSegCount = enabledSegList.length;
 
                         const toggleAllBooks = () => {
-                            if (isAllBooksSelected) {
-                                setSelectedBooks(selectedBooks.filter(id => !allBookIds.includes(id)));
-                            } else {
-                                setSelectedBooks([...new Set([...selectedBooks, ...allBookIds])]);
-                            }
+                            setEnabledSegments(prev => ({ ...prev, [activeSegment]: true }));
+                            setSegmentBooks(prev => {
+                                const cur = prev[activeSegment] || [];
+                                const next = isAllBooksSelected
+                                    ? cur.filter(id => !allBookIds.includes(id))
+                                    : [...new Set([...cur, ...allBookIds])];
+                                return { ...prev, [activeSegment]: next };
+                            });
                             setChartStats(null);
                             setBookValidationError('');
                         };
 
                         const toggleOtBooks = () => {
-                            if (isAllOtSelected) {
-                                setSelectedBooks(selectedBooks.filter(id => !otBookIds.includes(id)));
-                            } else {
-                                setSelectedBooks([...new Set([...selectedBooks, ...otBookIds])]);
-                            }
+                            setEnabledSegments(prev => ({ ...prev, [activeSegment]: true }));
+                            setSegmentBooks(prev => {
+                                const cur = prev[activeSegment] || [];
+                                const next = isAllOtSelected
+                                    ? cur.filter(id => !otBookIds.includes(id))
+                                    : [...new Set([...cur, ...otBookIds])];
+                                return { ...prev, [activeSegment]: next };
+                            });
                             setChartStats(null);
                             setBookValidationError('');
                         };
 
                         const toggleNtBooks = () => {
-                            if (isAllNtSelected) {
-                                setSelectedBooks(selectedBooks.filter(id => !ntBookIds.includes(id)));
-                            } else {
-                                setSelectedBooks([...new Set([...selectedBooks, ...ntBookIds])]);
-                            }
+                            setEnabledSegments(prev => ({ ...prev, [activeSegment]: true }));
+                            setSegmentBooks(prev => {
+                                const cur = prev[activeSegment] || [];
+                                const next = isAllNtSelected
+                                    ? cur.filter(id => !ntBookIds.includes(id))
+                                    : [...new Set([...cur, ...ntBookIds])];
+                                return { ...prev, [activeSegment]: next };
+                            });
                             setChartStats(null);
                             setBookValidationError('');
                         };
 
                         return (
                             <div className="calc-border-4 rounded-lg overflow-hidden flex flex-col mb-4">
+                                {/* 5 Book Segments Selection Bar */}
+                                <div className="bg-[#f3e6cc] px-3 py-1.5 border-b-2 border-[#c7a96b] flex flex-col gap-2">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2">
+                                            <span className="text-xs font-black text-[#0B2149] uppercase tracking-wider">
+                                                Book Segments:
+                                            </span>
+                                            <span className="text-[11px] font-extrabold px-2 py-0.5 rounded bg-[#007020] text-white shadow-sm">
+                                                {activeSegCount} {activeSegCount === 1 ? 'Segment' : 'Segments'}
+                                            </span>
+                                            {showEditSegments && (
+                                                <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-[#0B2149] text-[#ffd700]">
+                                                    Editing SEG {activeSegment}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowEditSegments(prev => !prev)}
+                                            className={`px-2.5 py-1 rounded text-[11px] font-black uppercase border transition-all cursor-pointer flex items-center gap-1.5 shadow-sm ${
+                                                showEditSegments
+                                                    ? 'bg-[#0B2149] text-[#ffd700] border-[#0B2149]'
+                                                    : 'bg-[#fdfbf6] hover:bg-[#ebd8b7] text-[#0B2149] border-[#a48654]'
+                                            }`}
+                                        >
+                                            <i className={`pi ${showEditSegments ? 'pi-check' : 'pi-Sliders-h pi-pencil'} text-[10px]`}></i>
+                                            <span>{showEditSegments ? 'Done' : 'Edit Segments'}</span>
+                                        </button>
+                                    </div>
+
+                                    {showEditSegments && (
+                                        <>
+                                            {/* 1 Seg .. 5 Seg Count Selector */}
+                                            <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-[#d8c39a]">
+                                                <span className="text-[10px] sm:text-[11px] font-black text-[#69512a] uppercase">
+                                                    Select Number of Segments:
+                                                </span>
+                                                <div className="flex flex-wrap items-center gap-1">
+                                                    {[1, 2, 3, 4, 5].map(cnt => {
+                                                        const isPresetMatch =
+                                                            activeSegCount === cnt &&
+                                                            [1, 2, 3, 4, 5].every(s => Boolean(enabledSegments[s]) === (s <= cnt));
+                                                        return (
+                                                            <button
+                                                                key={cnt}
+                                                                type="button"
+                                                                onClick={() => applySegmentCountPreset(cnt)}
+                                                                className={`px-2 py-0.5 rounded text-[10px] font-black uppercase border transition-all cursor-pointer ${
+                                                                    isPresetMatch
+                                                                        ? 'bg-[#007020] text-white border-[#005015] shadow-inner'
+                                                                        : 'bg-[#fdfbf6] hover:bg-[#ebd8b7] text-[#0B2149] border-[#a48654]'
+                                                                }`}
+                                                                title={`Configure chart with ${cnt} book ${cnt === 1 ? 'segment' : 'segments'}`}
+                                                            >
+                                                                {cnt} Seg
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+
+                                            {/* 5 Segment Tabs (SEG 1 .. SEG 5) with Morning / Evening Option */}
+                                            <div className="grid grid-cols-5 gap-1.5">
+                                                {[1, 2, 3, 4, 5].map(segNum => {
+                                                    const isSegActive = activeSegment === segNum;
+                                                    const segBookCount = (segmentBooks[segNum] || []).length;
+                                                    const isSegEnabled = Boolean(enabledSegments[segNum]) || segBookCount > 0;
+                                                    const segPeriod = segmentPeriods[segNum] || 'morning';
+                                                    const isEvening = segPeriod === 'evening';
+                                                    return (
+                                                        <div
+                                                            key={segNum}
+                                                            onClick={() => {
+                                                                setActiveSegment(segNum);
+                                                                setEnabledSegments(prev => ({ ...prev, [segNum]: true }));
+                                                            }}
+                                                            className={`rounded-[5px] px-1.5 py-1.5 border flex flex-col items-center justify-between cursor-pointer select-none transition-all relative ${
+                                                                isSegActive
+                                                                    ? 'bg-[#0B2149] text-white border-[#0B2149] ring-2 ring-[#d4af37] shadow-md'
+                                                                    : isSegEnabled
+                                                                        ? 'bg-[#fdfbf6] hover:bg-[#efe0c4] text-[#0B2149] border-[#8c7355]'
+                                                                        : 'bg-[#e9dec8]/60 hover:bg-[#efe0c4] text-gray-500 border-[#c7b99e] opacity-75'
+                                                            }`}
+                                                            title={`Click to select books for Segment ${segNum}`}
+                                                        >
+                                                            <div className="flex items-center justify-between w-full gap-1">
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={isSegEnabled}
+                                                                    onClick={(e) => e.stopPropagation()}
+                                                                    onChange={() => toggleSegmentEnabled(segNum)}
+                                                                    className="w-3 h-3 accent-[#007020] rounded cursor-pointer shrink-0"
+                                                                    title={`Include Segment ${segNum} in chart`}
+                                                                />
+                                                                <span className="text-[10px] sm:text-[11px] font-black tracking-tight uppercase truncate">
+                                                                    SEG {segNum}
+                                                                </span>
+                                                                {segBookCount > 0 ? (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={(e) => {
+                                                                            e.stopPropagation();
+                                                                            clearSegmentBooks(segNum);
+                                                                        }}
+                                                                        title={`Clear Segment ${segNum} books`}
+                                                                        className={`text-[9px] font-black leading-none px-0.5 rounded hover:text-red-500 ${
+                                                                            isSegActive ? 'text-red-200' : 'text-red-700'
+                                                                        }`}
+                                                                    >
+                                                                        ×
+                                                                    </button>
+                                                                ) : (
+                                                                    <span className="w-2" />
+                                                                )}
+                                                            </div>
+
+                                                            {/* Book Count Badge */}
+                                                            <span
+                                                                className={`mt-1 text-[9px] sm:text-[10px] font-extrabold px-1.5 py-0.2 rounded-full ${
+                                                                    isSegActive
+                                                                        ? 'bg-[#ffd700] text-[#0B2149]'
+                                                                        : segBookCount > 0
+                                                                            ? 'bg-[#007020] text-white'
+                                                                            : isSegEnabled
+                                                                                ? 'bg-[#e8dcb9] text-[#69512a]'
+                                                                                : 'bg-gray-200 text-gray-500'
+                                                                }`}
+                                                            >
+                                                                {segBookCount} {segBookCount === 1 ? 'Bk' : 'Bks'}
+                                                            </span>
+
+                                                            {/* Morning / Evening Toggle Button per Segment */}
+                                                            <button
+                                                                type="button"
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    toggleSegmentPeriod(segNum);
+                                                                }}
+                                                                title={`Segment ${segNum} is set to ${isEvening ? 'Evening' : 'Morning'}. Click to switch.`}
+                                                                className={`mt-1 w-full py-0.5 px-1 rounded text-[8px] sm:text-[9px] font-black uppercase tracking-tight border transition-all cursor-pointer flex items-center justify-center gap-0.5 ${
+                                                                    isEvening
+                                                                        ? 'bg-[#002060] text-white border-[#3b82f6]'
+                                                                        : 'bg-[#007020] text-white border-[#4ade80]'
+                                                                }`}
+                                                            >
+                                                                <span>{isEvening ? '🌙' : '☀'}</span>
+                                                                <span>{isEvening ? 'EVEN' : 'MORN'}</span>
+                                                            </button>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+
+                                            {/* Active Segment Morning / Evening Selector Bar */}
+                                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#d8c39a]">
+                                                <span className="text-[10px] sm:text-[11px] font-black text-[#0B2149] uppercase">
+                                                    SEG {activeSegment} Session:
+                                                </span>
+                                                <div className="flex items-center gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setSegmentPeriod(activeSegment, 'morning')}
+                                                        className={`px-2.5 py-0.5 rounded text-[10px] sm:text-[11px] font-black uppercase border transition-all cursor-pointer flex items-center gap-1 ${
+                                                            (segmentPeriods[activeSegment] || 'morning') === 'morning'
+                                                                ? 'bg-[#007020] text-white border-[#005015] shadow-inner'
+                                                                : 'bg-[#fdfbf6] hover:bg-[#e6f3e6] text-[#007020] border-[#8c7355]'
+                                                        }`}
+                                                    >
+                                                        <span>☀</span>
+                                                        <span>Morning</span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setSegmentPeriod(activeSegment, 'evening')}
+                                                        className={`px-2.5 py-0.5 rounded text-[10px] sm:text-[11px] font-black uppercase border transition-all cursor-pointer flex items-center gap-1 ${
+                                                            segmentPeriods[activeSegment] === 'evening'
+                                                                ? 'bg-[#002060] text-white border-[#001540] shadow-inner'
+                                                                : 'bg-[#fdfbf6] hover:bg-[#e6ecf5] text-[#002060] border-[#8c7355]'
+                                                        }`}
+                                                    >
+                                                        <span>🌙</span>
+                                                        <span>Evening</span>
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </>
+                                    )}
+                                </div>
+
                                 {/* All the Books Top Checkbox Bar */}
                                 <div
                                     onClick={toggleAllBooks}
@@ -1740,10 +2292,12 @@ const ReadingPlan = () => {
                                             onChange={toggleAllBooks}
                                             className="w-4 h-4 accent-[#0B2149] rounded cursor-pointer"
                                         />
-                                        <span>All the Books</span>
+                                        <span>{showEditSegments ? `All the Books (SEG ${activeSegment})` : 'All the Books'}</span>
                                     </label>
                                     <span className="text-[11px] font-bold text-[#69512a]">
-                                        {selectedBooks.filter(id => allBookIds.includes(id)).length} / {allBookIds.length || 66} Selected
+                                        {showEditSegments
+                                            ? `SEG ${activeSegment}: ${curSegBooks.filter(id => allBookIds.includes(id)).length} / ${allBookIds.length || 66} • Total: ${displayStats.bks} Bks`
+                                            : `${displayStats.bks} / ${allBookIds.length || 66} Selected`}
                                     </span>
                                 </div>
 
@@ -1814,7 +2368,8 @@ const ReadingPlan = () => {
                                 const proBook = booksDB.find(b => isBookMatch('PRO', b));
                                 const freqBookIds = [p119Book?.id, p75Book?.id, psaBook?.id, proBook?.id].filter(Boolean);
 
-                                const freqSelectedCount = assignedBooks.filter(id => freqBookIds.includes(id)).length;
+                                const allSegBookIds = [...new Set([1, 2, 3, 4, 5].flatMap(s => segmentBooks[s] || []))];
+                                const freqSelectedCount = allSegBookIds.filter(id => freqBookIds.includes(id)).length;
 
                                 return (
                                     <>
@@ -1887,11 +2442,26 @@ const ReadingPlan = () => {
                                                 />
                                             </div>
                                             <div className="h-8 sm:h-10 w-[2px] shrink-0 border-l border-l-[#c7a96b] border-r border-r-white"></div>
-                                            <button onClick={() => setCycle(7)} className="font-bold text-[10px] sm:text-xs transition-colors flex flex-col items-center justify-center text-center leading-tight px-1 flex-1">
-                                                <span className={cycle === 7 ? 'text-[#0B2149] font-black [text-shadow:1px_1px_0_#ddd]' : 'text-[#888] font-bold hover:text-gray-600'}>Duration</span>
-                                                {formattedDuration && (
-                                                    <span className="text-[#c00000] text-xs sm:text-sm font-black mt-1 whitespace-nowrap [text-shadow:1px_1px_0_#ffcccc]">{formattedDuration}</span>
-                                                )}
+                                            <button
+                                                type="button"
+                                                onClick={() => setCycle(7)}
+                                                title="Click to customize reading duration"
+                                                className="font-bold text-[10px] sm:text-xs transition-colors flex flex-col items-center justify-center text-center leading-tight px-1 flex-1 cursor-pointer"
+                                            >
+                                                <span className={cycle === 7 ? 'text-[#0B2149] font-black [text-shadow:1px_1px_0_#ddd]' : 'text-[#888] font-bold hover:text-gray-600'}>
+                                                    Duration
+                                                </span>
+                                                <div
+                                                    className={`mt-1 px-2 min-w-[4.5rem] sm:min-w-[5.25rem] h-6 sm:h-7 flex items-center justify-center rounded border text-[11px] sm:text-xs font-black whitespace-nowrap transition-all ${
+                                                        cycle === 7
+                                                            ? 'bg-white border-[#0B2149] text-[#c00000] ring-1 ring-[#0B2149]/30 shadow-inner'
+                                                            : formattedDuration
+                                                                ? 'bg-[#fbf6ec] border-[#d3c09b] text-[#c00000]'
+                                                                : 'bg-[#fbf6ec] border-[#d3c09b] text-[#c7b99e]'
+                                                    }`}
+                                                >
+                                                    {formattedDuration || '00m'}
+                                                </div>
                                             </button>
                                         </div>
                                         <div
@@ -1917,6 +2487,102 @@ const ReadingPlan = () => {
                                 );
                             })()}
                         </div>
+                    </div>
+
+                    {/* Training Days per Week Selector */}
+                    <div className="calc-border-4 rounded-lg p-2.5 bg-[#fdfbf6] mb-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-xs font-black text-[#0B2149] uppercase tracking-wider flex items-center gap-1.5">
+                                    <i className="pi pi-calendar-clock text-[#007020] text-xs"></i>
+                                    <span>Weekly Training Days</span>
+                                </span>
+                                <span
+                                    className={`text-[10px] sm:text-[11px] font-black px-2 py-0.5 rounded shadow-sm ${
+                                        selectedWeekdays.length === daysPerWeek
+                                            ? 'bg-[#007020] text-white'
+                                            : 'bg-[#c00000] text-white'
+                                    }`}
+                                >
+                                    {selectedWeekdays.length === daysPerWeek
+                                        ? `${selectedWeekdays.length} / ${daysPerWeek} Selected`
+                                        : `${selectedWeekdays.length} / ${daysPerWeek} — Pick ${daysPerWeek - selectedWeekdays.length} more`}
+                                </span>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setSelectedWeekdays([]);
+                                    setWeekdayValidationError('');
+                                }}
+                                className="px-2 py-0.5 rounded text-[10px] font-black uppercase border border-[#9c2929] text-[#9c2929] bg-white hover:bg-[#fff0f0] transition-all cursor-pointer"
+                                title="Clear selected weekdays to pick your own custom days"
+                            >
+                                Clear Days
+                            </button>
+                        </div>
+
+                        {/* Days Per Week Count Selector (1..7 Days) */}
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 pb-2 mb-2 border-b border-[#e2d2b5]">
+                            <span className="text-[10px] sm:text-[11px] font-black text-[#69512a] uppercase">
+                                Days / Week:
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1">
+                                {[1, 2, 3, 4, 5, 6, 7].map(cnt => {
+                                    const isActiveCnt = daysPerWeek === cnt;
+                                    return (
+                                        <button
+                                            key={cnt}
+                                            type="button"
+                                            onClick={() => handleSelectDaysPerWeek(cnt)}
+                                            className={`px-2 py-1 rounded text-[10px] sm:text-[11px] font-black uppercase border transition-all cursor-pointer ${
+                                                isActiveCnt
+                                                    ? 'bg-[#0B2149] text-[#ffd700] border-[#0B2149] shadow-inner'
+                                                    : 'bg-[#fbf6ec] hover:bg-[#ebd8b7] text-[#0B2149] border-[#c7a96b]'
+                                            }`}
+                                            title={`Schedule ${cnt} ${cnt === 1 ? 'day' : 'days'} per week`}
+                                        >
+                                            {cnt} {cnt === 1 ? 'Day' : 'Days'}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+
+                        {/* 7 Weekday Toggle Buttons (Mon .. Sun) */}
+                        <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
+                            {WEEKDAY_OPTIONS.map(wd => {
+                                const isChecked = selectedWeekdays.includes(wd.id);
+                                return (
+                                    <button
+                                        key={wd.id}
+                                        type="button"
+                                        onClick={() => handleToggleWeekday(wd.id)}
+                                        title={`${isChecked ? 'Remove' : 'Select'} ${wd.full}`}
+                                        className={`py-1.5 px-1 rounded-[5px] border text-[11px] sm:text-xs font-black uppercase flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer select-none ${
+                                            isChecked
+                                                ? 'bg-[#007020] text-white border-[#005015] shadow-[inset_2px_2px_4px_rgba(0,0,0,0.35)]'
+                                                : 'bg-[#fbf6ec] hover:bg-[#efe0c4] text-[#0B2149] border-[#d3c09b] shadow-sm'
+                                        }`}
+                                    >
+                                        <span>{wd.short}</span>
+                                        <i
+                                            className={`pi ${isChecked ? 'pi-check-circle text-[#bbf7d0]' : 'pi-circle text-[#c7b99e]'} text-[10px]`}
+                                        ></i>
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        {weekdayValidationError && (
+                            <div className="mt-2 px-2.5 py-1 rounded bg-[#fff0f0] border border-[#dc2626] text-[#b91c1c] text-[10px] sm:text-[11px] font-bold flex items-center justify-between gap-2">
+                                <span>{weekdayValidationError}</span>
+                                <i
+                                    className="pi pi-times cursor-pointer text-[10px]"
+                                    onClick={() => setWeekdayValidationError('')}
+                                ></i>
+                            </div>
+                        )}
                     </div>
 
                     {/* Numbers / Duration Card */}
@@ -1962,8 +2628,9 @@ const ReadingPlan = () => {
                                 <button
                                     type="button"
                                     onClick={() => {
-                                        setDurationHours(0);
-                                        setDurationMinutes(0);
+                                        setIsCustomDuration(false);
+                                        setDurationHours(autoDuration.hours);
+                                        setDurationMinutes(autoDuration.minutes);
                                         setDayValidationError('');
                                     }}
                                     className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-[4px] border border-[#9c2929] text-[#9c2929] bg-white hover:bg-[#fff0f0] text-[10px] sm:text-[11px] font-black uppercase transition-all shadow-[inset_1px_1px_0_#ffffff,inset_-1px_-1px_0_#e5b3b3] active:shadow-inner"
@@ -1976,6 +2643,7 @@ const ReadingPlan = () => {
                                     onClick={() => {
                                         setSelectedBooks([]);
                                         setAssignedBooks([]);
+                                        setSegmentBooks({ 1: [], 2: [], 3: [], 4: [], 5: [] });
                                         setChartStats(null);
                                         setGeneratedPlan(null);
                                         setBookValidationError('');
@@ -1990,12 +2658,33 @@ const ReadingPlan = () => {
 
                         {cycle === 7 ? (
                             <div className="flex flex-col gap-2.5 bg-[#f7eedc] rounded px-3 py-3 calc-border-4">
+                                <div className="flex items-center justify-between text-[10px] sm:text-[11px] font-bold text-[#69512a] px-1">
+                                    <span>
+                                        {isCustomDuration ? 'Custom Daily Duration' : 'Default Calculated Daily Duration'}
+                                    </span>
+                                    {autoDuration.totalMins > 0 && isCustomDuration && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setIsCustomDuration(false);
+                                                setDurationHours(autoDuration.hours);
+                                                setDurationMinutes(autoDuration.minutes);
+                                            }}
+                                            className="text-[#007020] hover:underline font-black cursor-pointer"
+                                        >
+                                            Use Default ({autoDuration.hours > 0 ? `${autoDuration.hours} Hr ` : ''}{autoDuration.minutes} Min)
+                                        </button>
+                                    )}
+                                </div>
                                 <div className="flex items-center justify-center gap-4 sm:gap-6">
                                     {/* Hours Selector */}
                                     <div className="flex items-center gap-1.5 bg-[#fdfbf6] border border-[#a48654] rounded-md px-2.5 py-1.5 shadow-[inset_1px_1px_0_#ffffff,inset_-1px_-1px_0_#e8dcb9]">
                                         <button
                                             type="button"
-                                            onClick={() => setDurationHours(h => Math.max(0, h - 1))}
+                                            onClick={() => {
+                                                setIsCustomDuration(true);
+                                                setDurationHours(h => Math.max(0, h - 1));
+                                            }}
                                             className="w-6 h-6 rounded bg-[#f0e4cd] hover:bg-[#e5d2af] text-[#0B2149] font-black text-sm flex items-center justify-center transition-colors"
                                         >
                                             -
@@ -2006,7 +2695,10 @@ const ReadingPlan = () => {
                                         </div>
                                         <button
                                             type="button"
-                                            onClick={() => setDurationHours(h => Math.min(24, h + 1))}
+                                            onClick={() => {
+                                                setIsCustomDuration(true);
+                                                setDurationHours(h => Math.min(24, h + 1));
+                                            }}
                                             className="w-6 h-6 rounded bg-[#f0e4cd] hover:bg-[#e5d2af] text-[#0B2149] font-black text-sm flex items-center justify-center transition-colors"
                                         >
                                             +
@@ -2019,7 +2711,10 @@ const ReadingPlan = () => {
                                     <div className="flex items-center gap-1.5 bg-[#fdfbf6] border border-[#a48654] rounded-md px-2.5 py-1.5 shadow-[inset_1px_1px_0_#ffffff,inset_-1px_-1px_0_#e8dcb9]">
                                         <button
                                             type="button"
-                                            onClick={() => setDurationMinutes(m => (m - 5 < 0 ? 55 : m - 5))}
+                                            onClick={() => {
+                                                setIsCustomDuration(true);
+                                                setDurationMinutes(m => (m - 1 < 0 ? 59 : m - 1));
+                                            }}
                                             className="w-6 h-6 rounded bg-[#f0e4cd] hover:bg-[#e5d2af] text-[#0B2149] font-black text-sm flex items-center justify-center transition-colors"
                                         >
                                             -
@@ -2030,7 +2725,10 @@ const ReadingPlan = () => {
                                         </div>
                                         <button
                                             type="button"
-                                            onClick={() => setDurationMinutes(m => (m + 5 >= 60 ? 0 : m + 5))}
+                                            onClick={() => {
+                                                setIsCustomDuration(true);
+                                                setDurationMinutes(m => (m + 1 >= 60 ? 0 : m + 1));
+                                            }}
                                             className="w-6 h-6 rounded bg-[#f0e4cd] hover:bg-[#e5d2af] text-[#0B2149] font-black text-sm flex items-center justify-center transition-colors"
                                         >
                                             +
@@ -2054,6 +2752,7 @@ const ReadingPlan = () => {
                                                 key={preset.label}
                                                 type="button"
                                                 onClick={() => {
+                                                    setIsCustomDuration(true);
                                                     setDurationHours(preset.h);
                                                     setDurationMinutes(preset.m);
                                                 }}
@@ -2193,6 +2892,38 @@ const ReadingPlan = () => {
                             </button>
                         </div>
 
+                        {/* Segment Switcher inside Modal (only when Edit Segments is active) */}
+                        {showEditSegments && (
+                            <div className="bg-[#f3e6cc] px-4 py-2 border-b border-[#c7a96b] flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[11px] font-black text-[#0B2149] uppercase">
+                                    Assign to Segment:
+                                </span>
+                                <div className="flex items-center gap-1">
+                                    {[1, 2, 3, 4, 5].map(segNum => {
+                                        const isActive = activeSegment === segNum;
+                                        const cnt = (segmentBooks[segNum] || []).length;
+                                        return (
+                                            <button
+                                                key={segNum}
+                                                type="button"
+                                                onClick={() => {
+                                                    setActiveSegment(segNum);
+                                                    setEnabledSegments(prev => ({ ...prev, [segNum]: true }));
+                                                }}
+                                                className={`px-2 py-1 rounded text-[11px] font-black uppercase border transition-all cursor-pointer ${
+                                                    isActive
+                                                        ? 'bg-[#0B2149] text-[#ffd700] border-[#0B2149] shadow'
+                                                        : 'bg-[#fdfbf6] hover:bg-[#ebd8b7] text-[#0B2149] border-[#a48654]'
+                                                }`}
+                                            >
+                                                SEG {segNum} ({cnt})
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        )}
+
                         {/* Modal Body */}
                         <div className="p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#fcf8ef]">
                             {(() => {
@@ -2209,21 +2940,32 @@ const ReadingPlan = () => {
                                 ];
 
                                 return freqItems.map(item => {
-                                    const isSelected = item.book ? assignedBooks.includes(item.book.id) : false;
+                                    const curList = segmentBooks[activeSegment] || [];
+                                    const isSelectedInActive = item.book ? curList.includes(item.book.id) : false;
+                                    const assignedSegNums = item.book
+                                        ? [1, 2, 3, 4, 5].filter(s => (segmentBooks[s] || []).includes(item.book.id))
+                                        : [];
                                     const tipText = item.book ? getBookTooltip(item.book, item.code) : item.fallbackTooltip;
                                     return (
                                         <div
                                             key={item.label}
-                                            onClick={() => item.book && toggleAssignedBook(item.book.id)}
+                                            onClick={() => item.book && toggleAssignedBook(item.book.id, activeSegment)}
                                             data-pr-tooltip={tipText}
                                             title={tipText}
-                                            className={`book-tooltip-item border rounded-[5px] flex items-center justify-center py-3 px-2 text-center text-xs sm:text-sm font-bold font-serif tracking-wider cursor-pointer shadow-md transition-all ${
-                                                isSelected
+                                            className={`book-tooltip-item relative border rounded-[5px] flex items-center justify-center py-3 px-2 text-center text-xs sm:text-sm font-bold font-serif tracking-wider cursor-pointer shadow-md transition-all ${
+                                                isSelectedInActive
                                                     ? 'bg-[#007020] text-white border-[#005015] shadow-inner'
-                                                    : 'bg-[#fbf6ec] hover:bg-[#f0e4cd] text-[#007020] border-[#d3c09b]'
+                                                    : assignedSegNums.length > 0
+                                                        ? 'bg-[#e6f3e6] hover:bg-[#d5ebd5] text-[#007020] border-[#007020] ring-1 ring-[#007020]/40'
+                                                        : 'bg-[#fbf6ec] hover:bg-[#f0e4cd] text-[#007020] border-[#d3c09b]'
                                             }`}
                                         >
-                                            {item.label}
+                                            <span>{item.label}</span>
+                                            {showEditSegments && assignedSegNums.length > 0 && (
+                                                <span className="absolute -top-1.5 -right-1 px-1 py-0 rounded text-[9px] font-sans font-black bg-[#0B2149] text-[#ffd700] shadow">
+                                                    {assignedSegNums.map(s => `S${s}`).join(',')}
+                                                </span>
+                                            )}
                                         </div>
                                     );
                                 });
@@ -2233,15 +2975,15 @@ const ReadingPlan = () => {
                         {/* Modal Footer */}
                         <div className="bg-[#f7eedc] border-t-2 border-[#c7a96b] px-4 py-2.5 flex items-center justify-between">
                             <span className="text-xs font-black text-[#0B2149]">
-                                Assigned Books: <span className="text-[#c00000]">{assignedBooks.length}</span>
+                                SEG {activeSegment} Books: <span className="text-[#c00000]">{(segmentBooks[activeSegment] || []).length}</span>
                             </span>
                             <div className="flex items-center gap-2">
                                 <button
                                     type="button"
-                                    onClick={() => setAssignedBooks([])}
+                                    onClick={() => clearSegmentBooks(activeSegment)}
                                     className="px-3 py-1.5 rounded border border-[#9c2929] text-[#9c2929] bg-white hover:bg-[#fff0f0] text-xs font-black transition-colors"
                                 >
-                                    Clear
+                                    Clear SEG {activeSegment}
                                 </button>
                                 <button
                                     type="button"

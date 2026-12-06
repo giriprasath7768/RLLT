@@ -176,6 +176,62 @@ const ImageUploadPlaceholder = ({ state, setState, label }) => {
     );
 };
 
+const getPlanSegmentLayout = (plan) => {
+    if (!plan) {
+        return { hasSeg1: true, hasSeg2: true, mainSlotCount: 2, segmentCount: 4 };
+    }
+    const allDays = (plan.chunks || []).flatMap((c) => c.days || []);
+    const hasSeg1 =
+        typeof plan.hasSeg1 === 'boolean'
+            ? plan.hasSeg1
+            : allDays.length === 0 || allDays.some((d) => Boolean(d.m1b || d.m1t));
+    const hasSeg2 =
+        typeof plan.hasSeg2 === 'boolean'
+            ? plan.hasSeg2
+            : allDays.length === 0 || allDays.some((d) => Boolean(d.m2b || d.m2t));
+
+    let mainSlotCount = 2;
+    if (typeof plan.mainSlotCount === 'number') {
+        mainSlotCount = plan.mainSlotCount;
+    } else if (allDays.length > 0) {
+        const maxFromSlots = Math.max(0, ...allDays.map((d) => (Array.isArray(d.mainSlots) ? d.mainSlots.length : 0)));
+        if (maxFromSlots > 0) {
+            mainSlotCount = maxFromSlots;
+        } else if (allDays.some((d) => Boolean(d.m3b_slot3 || d.m3t_slot3))) {
+            mainSlotCount = 3;
+        } else if (allDays.some((d) => Boolean(d.m3b_evening || d.m3t_evening))) {
+            mainSlotCount = 2;
+        } else if (allDays.some((d) => Boolean(d.m3b_morning || d.m3t_morning))) {
+            mainSlotCount = 1;
+        } else {
+            mainSlotCount = 0;
+        }
+    }
+
+    const seg1Period = plan.seg1Period || plan.segmentPeriods?.[1] || 'morning';
+    const seg2Period = plan.seg2Period || plan.segmentPeriods?.[2] || 'morning';
+    const segmentCount = (hasSeg1 ? 1 : 0) + (hasSeg2 ? 1 : 0) + mainSlotCount;
+    return { hasSeg1, hasSeg2, mainSlotCount, segmentCount, seg1Period, seg2Period };
+};
+
+const getDayMainSlots = (d, mainSlotCount) => {
+    const K = Math.max(0, Number(mainSlotCount) || 0);
+    if (K === 0) return [];
+    if (Array.isArray(d.mainSlots) && d.mainSlots.length > 0) {
+        return Array.from({ length: K }, (_, idx) => ({
+            period: d.mainSlots[idx]?.period || (idx === 0 ? 'morning' : 'evening'),
+            bookText: d.mainSlots[idx]?.bookText || '',
+            timeText: d.mainSlots[idx]?.timeText || ''
+        }));
+    }
+    const raw = [
+        { period: 'morning', bookText: d.m3b_morning || '', timeText: d.m3t_morning || '' },
+        { period: 'evening', bookText: d.m3b_evening || '', timeText: d.m3t_evening || '' },
+        { period: 'evening', bookText: d.m3b_slot3 || '', timeText: d.m3t_slot3 || '' }
+    ];
+    return raw.slice(0, K);
+};
+
 const normalizePlanPhaseLabels = (plan) => {
     if (!plan) return null;
     const mod = Number(plan.mdl) || 5;
@@ -233,27 +289,37 @@ const reconstructPlanFromSavedData = (apiData) => {
         ? parsed
         : (Array.isArray(parsed.payload) ? parsed.payload : (parsed.fullPlan?.chunks || []));
 
+    let runningDaySeq = 0;
     const normalizedChunks = rawChunks.map((ch, idx) => {
         const weekNum = ch.weekNumber || idx + 1;
         const borderColor = ch.borderColor || PROMISE_BORDER_COLORS[idx % PROMISE_BORDER_COLORS.length];
-        const days = (ch.days || []).map((d, dIdx) => ({
-            ...d,
-            id: d.id ?? (idx * 5 + dIdx + 1),
-            dayIndex: d.dayIndex ?? (idx * 5 + dIdx + 1),
-            dateLabel: d.dateLabel || d.day || `${idx * 5 + dIdx + 1}`,
-            m1b: d.m1b || '',
-            m1t: d.m1t || '',
-            m2b: d.m2b || '',
-            m2t: d.m2t || '',
-            m3b_morning: d.m3b_morning ?? d.m3b ?? '',
-            m3b_evening: d.m3b_evening ?? '',
-            m3t_morning: d.m3t_morning ?? d.m3t ?? '',
-            m3t_evening: d.m3t_evening ?? '',
-            chap: Number(d.chap) || 0,
-            verse: Number(d.verse) || 0,
-            artMins: Number(d.artMins) || 0,
-            art: d.art || ''
-        }));
+        const days = (ch.days || []).map((d) => {
+            runningDaySeq += 1;
+            const seqIdx = runningDaySeq;
+            return {
+                ...d,
+                id: d.id ?? seqIdx,
+                dayIndex: d.dayIndex ?? seqIdx,
+                dateLabel: d.dateLabel || d.day || `${seqIdx}`,
+                isoDate: d.isoDate || null,
+                weekdayIndex: d.weekdayIndex ?? null,
+                m1b: d.m1b || '',
+                m1t: d.m1t || '',
+                m2b: d.m2b || '',
+                m2t: d.m2t || '',
+                m3b_morning: d.m3b_morning ?? d.m3b ?? '',
+                m3b_evening: d.m3b_evening ?? '',
+                m3b_slot3: d.m3b_slot3 ?? '',
+                m3t_morning: d.m3t_morning ?? d.m3t ?? '',
+                m3t_evening: d.m3t_evening ?? '',
+                m3t_slot3: d.m3t_slot3 ?? '',
+                mainSlots: Array.isArray(d.mainSlots) ? d.mainSlots : undefined,
+                chap: Number(d.chap) || 0,
+                verse: Number(d.verse) || 0,
+                artMins: Number(d.artMins) || 0,
+                art: d.art || ''
+            };
+        });
 
         const chapTotal = ch.chapTotal ?? days.reduce((s, d) => s + (Number(d.chap) || 0), 0);
         const verseTotal = ch.verseTotal ?? days.reduce((s, d) => s + (Number(d.verse) || 0), 0);
@@ -310,6 +376,8 @@ const reconstructPlanFromSavedData = (apiData) => {
     return {
         numDays: parsed.numDays || parsed.fullPlan?.numDays || allRows.length || 30,
         numPersons: parsed.numPersons || parsed.fullPlan?.numPersons || null,
+        daysPerWeek: parsed.daysPerWeek || parsed.fullPlan?.daysPerWeek || (normalizedChunks[0]?.days?.length || 5),
+        selectedWeekdays: parsed.selectedWeekdays || parsed.fullPlan?.selectedWeekdays || null,
         durationText: parsed.durationText || parsed.fullPlan?.durationText || null,
         selectedDateText,
         selectedTimeText,
@@ -321,6 +389,14 @@ const reconstructPlanFromSavedData = (apiData) => {
         footerPhaseText: `MODULE ${mod} - FACET ${fct}: PHASE - ${phs}/${maxPhases}`,
         bkArBks: parsed.bkArBks || parsed.fullPlan?.bkArBks || '6 6',
         bkArArt: parsed.bkArArt || parsed.fullPlan?.bkArArt || '4 0 +',
+        activeSegmentNums: parsed.activeSegmentNums ?? parsed.fullPlan?.activeSegmentNums,
+        segmentCount: parsed.segmentCount ?? parsed.fullPlan?.segmentCount,
+        hasSeg1: parsed.hasSeg1 ?? parsed.fullPlan?.hasSeg1,
+        hasSeg2: parsed.hasSeg2 ?? parsed.fullPlan?.hasSeg2,
+        mainSlotCount: parsed.mainSlotCount ?? parsed.fullPlan?.mainSlotCount,
+        seg1Period: parsed.seg1Period ?? parsed.fullPlan?.seg1Period,
+        seg2Period: parsed.seg2Period ?? parsed.fullPlan?.seg2Period,
+        segmentPeriods: parsed.segmentPeriods ?? parsed.fullPlan?.segmentPeriods,
         chunks: normalizedChunks,
         rows: allRows,
         grandTotalChapters,
@@ -450,6 +526,14 @@ const ReadingPlanView = () => {
             setTimeout(() => {
                 handlePrintReadingPlan(plan);
             }, 600);
+        } else if (location.state?.openPrintSize && plan && Array.isArray(plan.chunks)) {
+            const targetSize = location.state.openPrintSize;
+            setTimeout(() => {
+                setPrintSelectedWeekIds(plan.chunks.map((c) => c.id));
+                setWeekRangeFrom('1');
+                setWeekRangeTo(String(plan.chunks.length));
+                setPrintModalSizeKey(targetSize);
+            }, 350);
         }
     };
 
@@ -639,6 +723,8 @@ const ReadingPlanView = () => {
                 bkArArt: generatedPlan.bkArArt,
                 numDays: generatedPlan.numDays,
                 numPersons: generatedPlan.numPersons,
+                daysPerWeek: generatedPlan.daysPerWeek || (generatedPlan.chunks?.[0]?.days?.length || 5),
+                selectedWeekdays: generatedPlan.selectedWeekdays || null,
                 durationText: generatedPlan.durationText,
                 selectedDateText: scheduleDateStr,
                 selectedTimeText: scheduleTimeStr,
@@ -754,15 +840,30 @@ const ReadingPlanView = () => {
         const activeBoldnessConfig =
             BOLDNESS_LEVEL_OPTIONS.find((b) => b.level === printBoldnessLevel) || BOLDNESS_LEVEL_OPTIONS[3];
 
+        const segLayout = getPlanSegmentLayout(planToUse);
+        const mainSlotCount = segLayout.mainSlotCount;
         const customFilter = isCustomSize && Boolean(printModalSizeKey);
         const selColCount = TABLE_COLUMN_DEFINITIONS.filter((c) => Boolean(printSelectedCols[c.key])).length;
         const checkColVisible = (colKey) => {
+            if ((colKey === 'reg1Book' || colKey === 'reg1Time') && !segLayout.hasSeg1) return false;
+            if ((colKey === 'reg2Book' || colKey === 'reg2Time') && !segLayout.hasSeg2) return false;
+            if ((colKey === 'otherBooks' || colKey === 'otherTime') && mainSlotCount <= 0) return false;
             if (!customFilter) return true;
             if (selColCount === 0) return colKey === 'date';
             return Boolean(printSelectedCols[colKey]);
         };
 
-        const cols = TABLE_COLUMN_DEFINITIONS.filter((c) => checkColVisible(c.key));
+        const cols = TABLE_COLUMN_DEFINITIONS.filter((c) => checkColVisible(c.key)).map((c) => {
+            if (c.key === 'otherBooks') {
+                const w = mainSlotCount === 1 ? 18.0 : mainSlotCount === 2 ? 31.8 : 14.5 * mainSlotCount;
+                return { ...c, weight: w };
+            }
+            if (c.key === 'otherTime') {
+                const w = mainSlotCount === 1 ? 5.2 : mainSlotCount === 2 ? 8.6 : 4.2 * mainSlotCount;
+                return { ...c, weight: w };
+            }
+            return c;
+        });
         const numCols = cols.length;
         const totalWeight = cols.reduce((s, c) => s + c.weight, 0) || 100;
 
@@ -899,19 +1000,19 @@ const ReadingPlanView = () => {
                     } else if (col.key === 'reg2Time') {
                         maxLines = Math.max(maxLines, wrapTextLines(d.m2t, colW - cellPadX * 2).length);
                     } else if (col.key === 'otherBooks') {
-                        const halfW = colW / 2 - cellPadX * 2;
-                        maxLines = Math.max(
-                            maxLines,
-                            wrapTextLines(d.m3b_morning, halfW).length,
-                            wrapTextLines(d.m3b_evening, halfW).length
-                        );
+                        const slots = getDayMainSlots(d, mainSlotCount);
+                        const subCount = Math.max(1, slots.length);
+                        const subW = colW / subCount - cellPadX * 2;
+                        slots.forEach((sl) => {
+                            maxLines = Math.max(maxLines, wrapTextLines(sl.bookText, subW).length);
+                        });
                     } else if (col.key === 'otherTime') {
-                        const halfW = colW / 2 - cellPadX * 2;
-                        maxLines = Math.max(
-                            maxLines,
-                            wrapTextLines(d.m3t_morning, halfW).length,
-                            wrapTextLines(d.m3t_evening, halfW).length
-                        );
+                        const slots = getDayMainSlots(d, mainSlotCount);
+                        const subCount = Math.max(1, slots.length);
+                        const subW = colW / subCount - cellPadX * 2;
+                        slots.forEach((sl) => {
+                            maxLines = Math.max(maxLines, wrapTextLines(sl.timeText, subW).length);
+                        });
                     } else if (col.key === 'art') {
                         maxLines = Math.max(maxLines, wrapTextLines(d.art, colW - cellPadX * 2).length);
                     }
@@ -1273,53 +1374,61 @@ const ReadingPlanView = () => {
                     if (col.key === 'date') {
                         drawStyledText(wrapTextLines(d.dateLabel, cw - cellPadX * 2), cx + cw / 2, ry + rh / 2, '#000000');
                     } else if (col.key === 'reg1Book') {
-                        drawStyledText(wrapTextLines(d.m1b, cw - cellPadX * 2), cx + cw / 2, ry + rh / 2, greenColor);
+                        const r1Color = segLayout.seg1Period === 'evening' ? blueColor : greenColor;
+                        drawStyledText(wrapTextLines(d.m1b, cw - cellPadX * 2), cx + cw / 2, ry + rh / 2, r1Color);
                     } else if (col.key === 'reg1Time') {
                         drawStyledText(wrapTextLines(d.m1t, cw - cellPadX * 2), cx + cw / 2, ry + rh / 2, '#000000');
                     } else if (col.key === 'reg2Book') {
-                        drawStyledText(wrapTextLines(d.m2b, cw - cellPadX * 2), cx + cw / 2, ry + rh / 2, greenColor);
+                        const r2Color = segLayout.seg2Period === 'evening' ? blueColor : greenColor;
+                        drawStyledText(wrapTextLines(d.m2b, cw - cellPadX * 2), cx + cw / 2, ry + rh / 2, r2Color);
                     } else if (col.key === 'reg2Time') {
                         drawStyledText(wrapTextLines(d.m2t, cw - cellPadX * 2), cx + cw / 2, ry + rh / 2, '#000000');
                     } else if (col.key === 'otherBooks') {
-                        const halfW = cw / 2;
-                        ctx.beginPath();
-                        ctx.strokeStyle = '#000000';
-                        ctx.lineWidth = cellBorderWidth;
-                        ctx.moveTo(cx + halfW, ry);
-                        ctx.lineTo(cx + halfW, ry + rh);
-                        ctx.stroke();
-                        drawStyledText(
-                            wrapTextLines(d.m3b_morning, halfW - cellPadX * 2),
-                            cx + halfW / 2,
-                            ry + rh / 2,
-                            greenColor
-                        );
-                        drawStyledText(
-                            wrapTextLines(d.m3b_evening, halfW - cellPadX * 2),
-                            cx + halfW + halfW / 2,
-                            ry + rh / 2,
-                            blueColor
-                        );
+                        const slots = getDayMainSlots(d, mainSlotCount);
+                        const subCount = Math.max(1, slots.length);
+                        const subW = cw / subCount;
+                        if (subCount > 1) {
+                            ctx.beginPath();
+                            ctx.strokeStyle = '#000000';
+                            ctx.lineWidth = cellBorderWidth;
+                            for (let j = 1; j < subCount; j++) {
+                                ctx.moveTo(cx + subW * j, ry);
+                                ctx.lineTo(cx + subW * j, ry + rh);
+                            }
+                            ctx.stroke();
+                        }
+                        slots.forEach((sl, j) => {
+                            const slColor = sl.period === 'evening' ? blueColor : greenColor;
+                            drawStyledText(
+                                wrapTextLines(sl.bookText, subW - cellPadX * 2),
+                                cx + subW * j + subW / 2,
+                                ry + rh / 2,
+                                slColor
+                            );
+                        });
                     } else if (col.key === 'otherTime') {
-                        const halfW = cw / 2;
-                        ctx.beginPath();
-                        ctx.strokeStyle = '#000000';
-                        ctx.lineWidth = cellBorderWidth;
-                        ctx.moveTo(cx + halfW, ry);
-                        ctx.lineTo(cx + halfW, ry + rh);
-                        ctx.stroke();
-                        drawStyledText(
-                            wrapTextLines(d.m3t_morning, halfW - cellPadX * 2),
-                            cx + halfW / 2,
-                            ry + rh / 2,
-                            greenColor
-                        );
-                        drawStyledText(
-                            wrapTextLines(d.m3t_evening, halfW - cellPadX * 2),
-                            cx + halfW + halfW / 2,
-                            ry + rh / 2,
-                            blueColor
-                        );
+                        const slots = getDayMainSlots(d, mainSlotCount);
+                        const subCount = Math.max(1, slots.length);
+                        const subW = cw / subCount;
+                        if (subCount > 1) {
+                            ctx.beginPath();
+                            ctx.strokeStyle = '#000000';
+                            ctx.lineWidth = cellBorderWidth;
+                            for (let j = 1; j < subCount; j++) {
+                                ctx.moveTo(cx + subW * j, ry);
+                                ctx.lineTo(cx + subW * j, ry + rh);
+                            }
+                            ctx.stroke();
+                        }
+                        slots.forEach((sl, j) => {
+                            const slColor = sl.period === 'evening' ? blueColor : greenColor;
+                            drawStyledText(
+                                wrapTextLines(sl.timeText, subW - cellPadX * 2),
+                                cx + subW * j + subW / 2,
+                                ry + rh / 2,
+                                slColor
+                            );
+                        });
                     } else if (col.key === 'chap') {
                         drawStyledText([String(d.chap ?? '')], cx + cw / 2, ry + rh / 2, '#000000');
                     } else if (col.key === 'verse') {
@@ -1798,13 +1907,30 @@ const ReadingPlanView = () => {
     );
     const allColsSelected = selectedColCount === TABLE_COLUMN_DEFINITIONS.length;
 
+    const planSegLayout = useMemo(() => getPlanSegmentLayout(generatedPlan), [generatedPlan]);
+
     const isColVisible = (colKey) => {
+        if ((colKey === 'reg1Book' || colKey === 'reg1Time') && !planSegLayout.hasSeg1) return false;
+        if ((colKey === 'reg2Book' || colKey === 'reg2Time') && !planSegLayout.hasSeg2) return false;
+        if ((colKey === 'otherBooks' || colKey === 'otherTime') && planSegLayout.mainSlotCount <= 0) return false;
         if (!isCustomFilterActive) return true;
         if (selectedColCount === 0) return colKey === 'date';
         return Boolean(printSelectedCols[colKey]);
     };
 
-    const activeCols = TABLE_COLUMN_DEFINITIONS.filter((c) => isColVisible(c.key));
+    const activeCols = TABLE_COLUMN_DEFINITIONS.filter((c) => isColVisible(c.key)).map((c) => {
+        if (c.key === 'otherBooks') {
+            const k = planSegLayout.mainSlotCount;
+            const w = k === 1 ? 18.0 : k === 2 ? 31.8 : 14.5 * k;
+            return { ...c, weight: w };
+        }
+        if (c.key === 'otherTime') {
+            const k = planSegLayout.mainSlotCount;
+            const w = k === 1 ? 5.2 : k === 2 ? 8.6 : 4.2 * k;
+            return { ...c, weight: w };
+        }
+        return c;
+    });
     const totalActiveCols = activeCols.length;
     const totalActiveColWeight = activeCols.reduce((sum, c) => sum + c.weight, 0) || 100;
 
@@ -1950,6 +2076,24 @@ const ReadingPlanView = () => {
                             <i className="pi pi-list text-xs"></i>
                             <span>Reading Plan List</span>
                         </button>
+                        {generatedPlan && (
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    navigate(`${baseRoute}/reading-plan/student-view`, {
+                                        state: {
+                                            readingPlanId,
+                                            generatedPlan,
+                                            bannerText
+                                        }
+                                    })
+                                }
+                                className="flex items-center gap-1.5 px-3 py-2 rounded-md bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs sm:text-sm font-bold transition-colors shadow-sm cursor-pointer"
+                            >
+                                <i className="pi pi-desktop text-xs"></i>
+                                <span>Student View</span>
+                            </button>
+                        )}
                     </div>
 
                     {generatedPlan && (
@@ -2510,7 +2654,7 @@ const ReadingPlanView = () => {
                     {/* Summary Info Bar */}
                     <div className="flex flex-wrap justify-between items-center gap-2 px-4 py-2.5 bg-[#102a4c] text-white print:hidden">
                         <div className="font-bold text-xs sm:text-sm tracking-wider uppercase">
-                            {generatedPlan.chunks.length} {generatedPlan.chunks.length === 1 ? 'WEEK' : 'WEEKS'} ({generatedPlan.rows.length} DAYS • 5 DAYS/WEEK) • {generatedPlan.headerSubtitle}
+                            {generatedPlan.chunks.length} {generatedPlan.chunks.length === 1 ? 'WEEK' : 'WEEKS'} ({generatedPlan.rows.length} DAYS • 5 DAYS/WEEK) • {planSegLayout.segmentCount} {planSegLayout.segmentCount === 1 ? 'SEGMENT' : 'SEGMENTS'} • {generatedPlan.headerSubtitle}
                             {generatedPlan.selectedDateText ? ` • START: ${generatedPlan.selectedDateText} ${generatedPlan.selectedTimeText || ''}` : ''}
                             {generatedPlan.durationText ? ` • DURATION: ${generatedPlan.durationText}` : ''}
                         </div>
@@ -3007,7 +3151,7 @@ const ReadingPlanView = () => {
 
                                                                 {/* Regular Book 1 (e.g. PRO) */}
                                                                 {isColVisible('reg1Book') && (
-                                                                <td className={`border border-black px-1 py-1 align-middle text-[#00b050] ${wrapCls}`}>
+                                                                <td className={`border border-black px-1 py-1 align-middle ${planSegLayout.seg1Period === 'evening' ? 'text-[#002060]' : 'text-[#00b050]'} ${wrapCls}`}>
                                                                     {d.m1b}
                                                                 </td>
                                                                 )}
@@ -3019,7 +3163,7 @@ const ReadingPlanView = () => {
 
                                                                 {/* Regular Book 2 (e.g. PSA) */}
                                                                 {isColVisible('reg2Book') && (
-                                                                <td className={`border border-black px-1 py-1 align-middle text-[#00b050] ${wrapCls}`}>
+                                                                <td className={`border border-black px-1 py-1 align-middle ${planSegLayout.seg2Period === 'evening' ? 'text-[#002060]' : 'text-[#00b050]'} ${wrapCls}`}>
                                                                     {d.m2b}
                                                                 </td>
                                                                 )}
@@ -3029,33 +3173,51 @@ const ReadingPlanView = () => {
                                                                 </td>
                                                                 )}
 
-                                                                {/* Other Books: 50/50 Morning (Green) & Evening (Blue) */}
-                                                                {isColVisible('otherBooks') && (
-                                                                <td className="rllt-split-cell border border-black p-0 align-middle">
-                                                                    <div className="grid grid-cols-2 w-full h-full min-h-[24px] items-center">
-                                                                        <div className={`px-1 py-1 flex items-center justify-center text-center text-[#00b050] ${wrapCls}`}>
-                                                                            {d.m3b_morning}
-                                                                        </div>
-                                                                        <div className={`px-1 py-1 flex items-center justify-center text-center text-[#002060] ${wrapCls}`}>
-                                                                            {d.m3b_evening}
-                                                                        </div>
-                                                                    </div>
-                                                                </td>
-                                                                )}
+                                                                {/* Other Books: Dynamic 1..3 Sub-Segments */}
+                                                                {isColVisible('otherBooks') && (() => {
+                                                                    const slots = getDayMainSlots(d, planSegLayout.mainSlotCount);
+                                                                    const subCount = Math.max(1, slots.length);
+                                                                    return (
+                                                                        <td className="border border-black p-0 align-middle">
+                                                                            <div
+                                                                                style={{ gridTemplateColumns: `repeat(${subCount}, minmax(0, 1fr))` }}
+                                                                                className={`grid w-full h-full min-h-[24px] items-stretch ${subCount > 1 ? 'divide-x-[1.5px] divide-black' : ''}`}
+                                                                            >
+                                                                                {slots.map((sl, sIdx) => (
+                                                                                    <div
+                                                                                        key={sIdx}
+                                                                                        className={`px-1 py-1 flex items-center justify-center text-center ${sl.period === 'evening' ? 'text-[#002060]' : 'text-[#00b050]'} ${wrapCls}`}
+                                                                                    >
+                                                                                        {sl.bookText}
+                                                                                    </div>
+                                                                                ))}
+                                                                            </div>
+                                                                        </td>
+                                                                    );
+                                                                })()}
 
-                                                                {/* Other Books TIME: 50/50 Morning (Green) & Evening (Blue) */}
-                                                                {isColVisible('otherTime') && (
-                                                                <td className="rllt-split-cell border border-black p-0 align-middle">
-                                                                    <div className="grid grid-cols-2 w-full h-full min-h-[24px] items-center">
-                                                                        <div className={`px-1 py-1 flex items-center justify-center text-center text-[#00b050] ${wrapCls}`}>
-                                                                            {d.m3t_morning}
-                                                                        </div>
-                                                                        <div className={`px-1 py-1 flex items-center justify-center text-center text-[#002060] ${wrapCls}`}>
-                                                                            {d.m3t_evening}
-                                                                        </div>
-                                                                    </div>
-                                                                </td>
-                                                                )}
+                                                                {/* Other Books TIME: Dynamic 1..3 Sub-Segments */}
+                                                                {isColVisible('otherTime') && (() => {
+                                                                    const slots = getDayMainSlots(d, planSegLayout.mainSlotCount);
+                                                                    const subCount = Math.max(1, slots.length);
+                                                                    return (
+                                                                        <td className="border border-black p-0 align-middle">
+                                                                            <div
+                                                                                style={{ gridTemplateColumns: `repeat(${subCount}, minmax(0, 1fr))` }}
+                                                                                className={`grid w-full h-full min-h-[24px] items-stretch ${subCount > 1 ? 'divide-x-[1.5px] divide-black' : ''}`}
+                                                                            >
+                                                                                {slots.map((sl, sIdx) => (
+                                                                                    <div
+                                                                                        key={sIdx}
+                                                                                        className={`px-1 py-1 flex items-center justify-center text-center ${sl.period === 'evening' ? 'text-[#002060]' : 'text-[#00b050]'} ${wrapCls}`}
+                                                                                    >
+                                                                                        {sl.timeText}
+                                                                                    </div>
+                                                                                ))}
+                                                                            </div>
+                                                                        </td>
+                                                                    );
+                                                                })()}
 
                                                                 {/* CHAP, VERSE, ART, DAY */}
                                                                 {isColVisible('chap') && (

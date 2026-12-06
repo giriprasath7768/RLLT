@@ -60,6 +60,19 @@ const ReadingPlanListing = () => {
         });
     };
 
+    const handleStudentViewChart = (item) => {
+        navigate(`${baseRoute}/reading-plan/student-view`, {
+            state: {
+                readingPlanId: item.id,
+                preselect: {
+                    module: item.module,
+                    facet: item.facet,
+                    phase: item.phase
+                }
+            }
+        });
+    };
+
     const handleDeleteChart = async (item) => {
         if (!window.confirm(`Are you sure you want to delete "${item.chart_name}"?`)) {
             return;
@@ -182,7 +195,7 @@ const ReadingPlanListing = () => {
                                         <th className="py-3.5 px-4 font-bold">Created By</th>
                                         <th className="py-3.5 px-4 font-bold text-center">Created On Date</th>
                                         <th className="py-3.5 px-4 font-bold text-center">Created On Time</th>
-                                        <th className="py-3.5 px-4 font-bold text-center w-44">Actions</th>
+                                        <th className="py-3.5 px-4 font-bold text-center w-72">Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-gray-200 text-xs sm:text-sm">
@@ -233,7 +246,7 @@ const ReadingPlanListing = () => {
                                                     <button
                                                         type="button"
                                                         onClick={() => handleViewChart(item)}
-                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#007020] hover:bg-[#008a28] text-white text-xs font-bold transition-colors shadow-sm cursor-pointer"
+                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#007020] hover:bg-[#008a28] text-white text-xs font-bold transition-colors shadow-sm cursor-pointer whitespace-nowrap"
                                                         title="View Chart"
                                                     >
                                                         <i className="pi pi-eye text-xs"></i>
@@ -241,9 +254,18 @@ const ReadingPlanListing = () => {
                                                     </button>
                                                     <button
                                                         type="button"
+                                                        onClick={() => handleStudentViewChart(item)}
+                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-bold transition-colors shadow-sm cursor-pointer whitespace-nowrap"
+                                                        title="Open Student View"
+                                                    >
+                                                        <i className="pi pi-desktop text-xs"></i>
+                                                        <span>Student View</span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
                                                         onClick={() => handleDeleteChart(item)}
                                                         disabled={deletingId === item.id}
-                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors shadow-sm disabled:opacity-50 cursor-pointer"
+                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors shadow-sm disabled:opacity-50 cursor-pointer whitespace-nowrap"
                                                         title="Delete Chart"
                                                     >
                                                         <i className={`pi ${deletingId === item.id ? 'pi-spin pi-spinner' : 'pi-trash'} text-xs`}></i>

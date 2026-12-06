@@ -1,18 +1,31 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import delete, text
 from sqlalchemy.dialects.postgresql import insert
-from datetime import datetime
+from datetime import datetime, timezone
 import uuid
 import os
 import json
 import shutil
-from typing import Optional
+from typing import Optional, List
 
 from app.db.database import get_db
-from app.db.models import ChartMapping, ReadingPlanChartMapping, SevenTNTChartMapping, SevenTNTDayCycleChartMapping, User
-from app.api.auth import get_current_user_optional, _resolve_user_location_and_name
+from app.db.models import (
+    ChartMapping,
+    ReadingPlanChartMapping,
+    SevenTNTChartMapping,
+    SevenTNTDayCycleChartMapping,
+    User,
+    Assignment,
+    TTOMAssignment,
+    TTOMUser,
+    StudentGroup,
+    Location,
+    UserSession,
+)
+from app.api.auth import get_current_user, get_current_user_optional, _resolve_user_location_and_name
 
 router = APIRouter()
 
@@ -179,7 +192,7 @@ def _extract_chart_metrics_from_payload(parsed_payload) -> dict:
     else:
         art_str = "30m"
 
-    we5_val = max(1, (total_days + 4) // 5) if total_days > 0 else (len(chunks) or 6)
+    we5_val = len(chunks) if len(chunks) > 0 else (max(1, (total_days + 4) // 5) if total_days > 0 else 6)
     ppl_val = num_persons_meta if num_persons_meta > 0 else (total_days or 30)
 
     return {
@@ -693,6 +706,9 @@ async def list_charts(db: AsyncSession = Depends(get_db)):
 
     result_daycycle = await db.execute(select(SevenTNTDayCycleChartMapping).order_by(SevenTNTDayCycleChartMapping.module, SevenTNTDayCycleChartMapping.facet, SevenTNTDayCycleChartMapping.phase))
     daycycle_mappings = result_daycycle.scalars().all()
+
+    result_rp = await db.execute(select(ReadingPlanChartMapping).order_by(ReadingPlanChartMapping.created_at.desc()))
+    rp_mappings = result_rp.scalars().all()
     
     charts = []
     for m in mappings:
@@ -783,6 +799,41 @@ async def list_charts(db: AsyncSession = Depends(get_db)):
             "tracking_days": 30, # default or parse payload if needed
             "banner_text": name_str,
             "state_payload": m.state_payload or "",
+            "user_id": str(m.user_id) if m.user_id else None,
+            "location": m.location,
+            "date": m.date,
+            "time": m.time,
+        })
+
+    for m in rp_mappings:
+        name_str = m.banner_text if m.banner_text else f"Reading Plan (Mod {m.module} | Fct {m.facet} | Ph {m.phase})"
+        payload = m.state_payload or ""
+        tracking_days = 30
+        if payload:
+            try:
+                parsed_p = json.loads(payload)
+                if isinstance(parsed_p, dict):
+                    if parsed_p.get("numDays") and int(parsed_p["numDays"]) > 0:
+                        tracking_days = int(parsed_p["numDays"])
+                    else:
+                        chunks_list = parsed_p.get("payload") or parsed_p.get("chunks") or (parsed_p.get("fullPlan") or {}).get("chunks")
+                        if isinstance(chunks_list, list):
+                            total_d = sum(len(ch.get("days", [])) for ch in chunks_list if isinstance(ch, dict))
+                            if total_d > 0:
+                                tracking_days = total_d
+            except Exception:
+                pass
+        label = f"[Reading Plan] {name_str} ({tracking_days} Days | Mod {m.module} | Fct {m.facet} | Ph {m.phase})"
+        charts.append({
+            "id": str(m.id),
+            "label": label,
+            "module": m.module,
+            "facet": m.facet,
+            "phase": m.phase,
+            "chart_type": "Reading Plan Chart",
+            "tracking_days": tracking_days,
+            "banner_text": name_str,
+            "state_payload": payload,
             "user_id": str(m.user_id) if m.user_id else None,
             "location": m.location,
             "date": m.date,
@@ -978,4 +1029,734 @@ async def delete_reading_plan_chart(chart_id: str, db: AsyncSession = Depends(ge
     await sync_module5_rllt_lookup(db)
     await db.commit()
     return {"status": "success", "message": "Reading Plan chart deleted successfully"}
+
+
+_chart_students_table_ready = False
+
+
+async def _ensure_chart_students_table_ready(db: AsyncSession):
+    global _chart_students_table_ready
+    if _chart_students_table_ready:
+        return
+    try:
+        await db.execute(text("""
+            CREATE TABLE IF NOT EXISTS chart_student_completions (
+                id UUID PRIMARY KEY,
+                chart_id VARCHAR NOT NULL,
+                chart_name VARCHAR,
+                module INTEGER NOT NULL DEFAULT 5,
+                facet INTEGER NOT NULL DEFAULT 2,
+                phase INTEGER NOT NULL DEFAULT 1,
+                day INTEGER NOT NULL DEFAULT 1,
+                student_id UUID NOT NULL,
+                student_name VARCHAR NOT NULL,
+                student_email VARCHAR,
+                student_role VARCHAR DEFAULT 'student',
+                start_time VARCHAR,
+                end_time VARCHAR,
+                duration_minutes DOUBLE PRECISION DEFAULT 0,
+                duration_display VARCHAR,
+                marked_by_user_id UUID,
+                marked_by_name VARCHAR,
+                marked_by_role VARCHAR,
+                is_bulk BOOLEAN DEFAULT FALSE,
+                created_at TIMESTAMPTZ DEFAULT NOW(),
+                CONSTRAINT uq_chart_student_day UNIQUE (chart_id, day, student_id)
+            )
+        """))
+        await db.commit()
+        _chart_students_table_ready = True
+    except Exception:
+        await db.rollback()
+
+
+async def _fetch_latest_sessions_map(db: AsyncSession, user_uuids: list) -> dict:
+    """Return { str(user_id): { login_time, logout_time, session_status } } for each user's most recent session."""
+    if not user_uuids:
+        return {}
+    sess_res = await db.execute(
+        select(UserSession)
+        .where(UserSession.user_id.in_(user_uuids))
+        .order_by(UserSession.login_time.desc())
+    )
+    out = {}
+    for s in sess_res.scalars().all():
+        uid_str = str(s.user_id)
+        if uid_str not in out:
+            out[uid_str] = {
+                "login_time": s.login_time.isoformat() if s.login_time else None,
+                "logout_time": s.logout_time.isoformat() if s.logout_time else None,
+                "session_status": s.session_status or ("logged_out" if s.logout_time else "active"),
+            }
+    return out
+
+
+def _extract_chart_timing_and_days(mapping_obj) -> dict:
+    payload_str = getattr(mapping_obj, "state_payload", "") or ""
+    parsed = {}
+    if payload_str:
+        try:
+            parsed = json.loads(payload_str)
+        except Exception:
+            parsed = {}
+
+    full_plan = parsed.get("fullPlan", {}) if isinstance(parsed, dict) else {}
+    total_days = 0
+    if isinstance(parsed, dict):
+        if parsed.get("numDays"):
+            try:
+                total_days = int(parsed["numDays"])
+            except Exception:
+                total_days = 0
+        if total_days <= 0:
+            chunks = parsed.get("payload") or parsed.get("chunks") or full_plan.get("chunks")
+            if isinstance(chunks, list):
+                total_days = sum(len(ch.get("days", [])) for ch in chunks if isinstance(ch, dict))
+    elif isinstance(parsed, list):
+        total_days = sum(len(ch.get("days", [])) for ch in parsed if isinstance(ch, dict))
+
+    start_time = (
+        getattr(mapping_obj, "time", None)
+        or (parsed.get("selectedTimeText") if isinstance(parsed, dict) else None)
+        or full_plan.get("selectedTimeText")
+        or ""
+    )
+    start_date = (
+        getattr(mapping_obj, "date", None)
+        or (parsed.get("createdDate") if isinstance(parsed, dict) else None)
+        or (parsed.get("selectedDateText") if isinstance(parsed, dict) else None)
+        or full_plan.get("selectedDateText")
+        or ""
+    )
+    created_at = getattr(mapping_obj, "created_at", None)
+    if not start_time and created_at:
+        try:
+            start_time = created_at.strftime("%I:%M %p")
+        except Exception:
+            start_time = ""
+
+    return {
+        "total_days": total_days or 30,
+        "start_time": str(start_time or "").strip(),
+        "start_date": str(start_date or "").strip(),
+        "created_at": created_at.isoformat() if created_at else None,
+    }
+
+
+@router.get("/reading-plans/{chart_id}/students")
+async def get_chart_assigned_students(
+    chart_id: str,
+    day: int = 1,
+    module: Optional[int] = None,
+    facet: Optional[int] = None,
+    phase: Optional[int] = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    await ensure_chart_columns_ready(db)
+    await _ensure_chart_students_table_ready(db)
+
+    viewer_role = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
+
+    mapping = None
+    canonical_chart_id = chart_id
+    candidate_chart_ids = set()
+    if chart_id and chart_id != "default":
+        candidate_chart_ids.add(chart_id)
+        try:
+            c_uuid = uuid.UUID(chart_id)
+            rp_res = await db.execute(select(ReadingPlanChartMapping).where(ReadingPlanChartMapping.id == c_uuid))
+            mapping = rp_res.scalars().first()
+            if not mapping:
+                cm_res = await db.execute(select(ChartMapping).where(ChartMapping.id == c_uuid))
+                mapping = cm_res.scalars().first()
+        except Exception:
+            mapping = None
+
+    if not mapping and module is not None and facet is not None and phase is not None:
+        rp_res = await db.execute(
+            select(ReadingPlanChartMapping)
+            .where(
+                ReadingPlanChartMapping.module == module,
+                ReadingPlanChartMapping.facet == facet,
+                ReadingPlanChartMapping.phase == phase,
+            )
+            .order_by(ReadingPlanChartMapping.created_at.desc())
+        )
+        mapping = rp_res.scalars().first()
+        if not mapping:
+            cm_res = await db.execute(
+                select(ChartMapping).where(
+                    ChartMapping.module == module,
+                    ChartMapping.facet == facet,
+                    ChartMapping.phase == phase,
+                )
+            )
+            mapping = cm_res.scalars().first()
+
+    if mapping:
+        canonical_chart_id = str(mapping.id)
+        candidate_chart_ids.add(str(mapping.id))
+        # Also include matching ChartMapping ID for the same (module, facet, phase) so charts assigned via ManageStudents appear
+        cm_match_res = await db.execute(
+            select(ChartMapping).where(
+                ChartMapping.module == mapping.module,
+                ChartMapping.facet == mapping.facet,
+                ChartMapping.phase == mapping.phase,
+            )
+        )
+        for cm_row in cm_match_res.scalars().all():
+            candidate_chart_ids.add(str(cm_row.id))
+
+    timing = _extract_chart_timing_and_days(mapping) if mapping else {
+        "total_days": 30,
+        "start_time": "",
+        "start_date": "",
+        "created_at": None,
+    }
+
+    chart_info = {
+        "id": canonical_chart_id,
+        "chart_name": (
+            getattr(mapping, "banner_text", None)
+            or f"MAIN CHART - {timing['total_days']} DAYS"
+        ),
+        "module": getattr(mapping, "module", module or 5),
+        "facet": getattr(mapping, "facet", facet or 2),
+        "phase": getattr(mapping, "phase", phase or 1),
+        "total_days": timing["total_days"],
+        "start_date": timing["start_date"],
+        "start_time": timing["start_time"],
+        "location": getattr(mapping, "location", "") or "",
+        "created_by": getattr(mapping, "created_by", None) or "Admin",
+        "created_at": timing["created_at"],
+    }
+
+    # Fetch all locations and student groups for display enrichment
+    loc_res = await db.execute(select(Location))
+    loc_map = {
+        l.id: " • ".join([p for p in [l.continent, l.country, l.city] if p])
+        for l in loc_res.scalars().all()
+    }
+    grp_res = await db.execute(select(StudentGroup))
+    grp_map = {g.id: g.name for g in grp_res.scalars().all()}
+
+    assigned_by_student_id = {}
+
+    if candidate_chart_ids:
+        # 1. Regular student assignments
+        a_res = await db.execute(
+            select(Assignment, User)
+            .join(User, Assignment.user_id == User.id)
+            .where(Assignment.chart_id.in_(list(candidate_chart_ids)))
+            .order_by(Assignment.created_at.desc())
+        )
+        for assign_obj, stu_user in a_res.all():
+            if viewer_role == "student" and stu_user.id != current_user.id:
+                continue
+            sid = str(stu_user.id)
+            if sid not in assigned_by_student_id:
+                assigned_by_student_id[sid] = {
+                    "student_id": sid,
+                    "name": stu_user.name or stu_user.email or "Student",
+                    "email": stu_user.email or "",
+                    "mobile_number": stu_user.mobile_number or "",
+                    "enrollment_number": stu_user.enrollment_number or "",
+                    "category": stu_user.category or "",
+                    "stage": stu_user.stage or "",
+                    "group_name": grp_map.get(stu_user.group_id, ""),
+                    "location_name": loc_map.get(stu_user.location_id, ""),
+                    "student_type": "student",
+                    "chart_type": assign_obj.chart_type or "",
+                    "assignment_start_date": assign_obj.start_date.isoformat() if assign_obj.start_date else None,
+                    "assignment_end_date": assign_obj.end_date.isoformat() if assign_obj.end_date else None,
+                }
+
+        # 2. TTOM user assignments (if any assigned to this chart)
+        ta_res = await db.execute(
+            select(TTOMAssignment, TTOMUser)
+            .join(TTOMUser, TTOMAssignment.user_id == TTOMUser.id)
+            .where(TTOMAssignment.chart_id.in_(list(candidate_chart_ids)))
+            .order_by(TTOMAssignment.created_at.desc())
+        )
+        for t_assign, t_user in ta_res.all():
+            if viewer_role == "student":
+                continue
+            sid = str(t_user.id)
+            if sid not in assigned_by_student_id:
+                assigned_by_student_id[sid] = {
+                    "student_id": sid,
+                    "name": t_user.name or t_user.mobile_number or "TTOM User",
+                    "email": "",
+                    "mobile_number": t_user.mobile_number or "",
+                    "enrollment_number": "",
+                    "category": "TTOM User",
+                    "stage": "",
+                    "group_name": "",
+                    "location_name": loc_map.get(t_user.location_id, ""),
+                    "student_type": "ttom_user",
+                    "chart_type": t_assign.chart_type or "",
+                    "assignment_start_date": t_assign.start_date.isoformat() if t_assign.start_date else None,
+                    "assignment_end_date": t_assign.end_date.isoformat() if t_assign.end_date else None,
+                }
+
+    # Fetch completions for this chart (both current day and summary by day)
+    comp_res = await db.execute(
+        text("""
+            SELECT student_id, day, start_time, end_time, duration_minutes, duration_display,
+                   marked_by_name, marked_by_role, is_bulk, created_at
+            FROM chart_student_completions
+            WHERE chart_id = :cid
+        """),
+        {"cid": canonical_chart_id},
+    )
+    day_comp_map = {}
+    completed_counts_by_day = {}
+    for row in comp_res.mappings().all():
+        r_day = int(row["day"])
+        completed_counts_by_day[str(r_day)] = completed_counts_by_day.get(str(r_day), 0) + 1
+        if r_day == int(day):
+            c_at = row["created_at"]
+            day_comp_map[str(row["student_id"])] = {
+                "is_done": True,
+                "start_time": row["start_time"] or chart_info["start_time"],
+                "end_time": row["end_time"] or "",
+                "duration_minutes": float(row["duration_minutes"] or 0),
+                "duration_display": row["duration_display"] or "",
+                "marked_by_name": row["marked_by_name"] or "",
+                "marked_by_role": row["marked_by_role"] or "",
+                "is_bulk": bool(row["is_bulk"]),
+                "marked_at": c_at.isoformat() if hasattr(c_at, "isoformat") else (str(c_at) if c_at else None),
+            }
+
+    # Fetch latest login/logout session for each assigned student
+    all_student_uuids = []
+    for sid in assigned_by_student_id.keys():
+        try:
+            all_student_uuids.append(uuid.UUID(sid))
+        except Exception:
+            pass
+    session_map = await _fetch_latest_sessions_map(db, all_student_uuids)
+
+    students_list = []
+    for sid, sdata in assigned_by_student_id.items():
+        comp = day_comp_map.get(sid)
+        sess = session_map.get(sid) or {}
+        students_list.append({
+            **sdata,
+            "login_time": sess.get("login_time"),
+            "logout_time": sess.get("logout_time"),
+            "session_status": sess.get("session_status") or "",
+            "is_done": bool(comp),
+            "start_time": comp["start_time"] if comp else chart_info["start_time"],
+            "end_time": comp["end_time"] if comp else "",
+            "duration_minutes": comp["duration_minutes"] if comp else 0,
+            "duration_display": comp["duration_display"] if comp else "",
+            "marked_by_name": comp["marked_by_name"] if comp else "",
+            "marked_by_role": comp["marked_by_role"] if comp else "",
+            "is_bulk": comp["is_bulk"] if comp else False,
+            "marked_at": comp["marked_at"] if comp else None,
+        })
+
+    students_list.sort(key=lambda x: (x["name"] or "").lower())
+
+    return {
+        "chart": chart_info,
+        "day": int(day),
+        "students": students_list,
+        "completed_counts_by_day": completed_counts_by_day,
+    }
+
+
+class ChartStudentsDonePayload(BaseModel):
+    student_ids: List[str]
+    day: int = 1
+    module: int = 5
+    facet: int = 2
+    phase: int = 1
+    chart_name: Optional[str] = None
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
+    duration_minutes: Optional[float] = 0.0
+    duration_display: Optional[str] = ""
+    is_bulk: bool = False
+
+
+@router.post("/reading-plans/{chart_id}/students/done")
+async def mark_chart_students_done(
+    chart_id: str,
+    payload: ChartStudentsDonePayload,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    await _ensure_chart_students_table_ready(db)
+
+    if not payload.student_ids:
+        raise HTTPException(status_code=400, detail="Please select at least one student.")
+
+    marker_role = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
+    marker_name, _, _ = await _resolve_user_location_and_name(db, current_user, marker_role)
+
+    # Enforce student role can only mark themselves
+    target_ids = payload.student_ids
+    if marker_role == "student":
+        target_ids = [sid for sid in target_ids if sid == str(current_user.id)]
+        if not target_ids:
+            raise HTTPException(status_code=403, detail="Students can only mark their own completion.")
+
+    # Resolve student names/emails from Users & TTOMUsers
+    uuid_list = []
+    for sid in target_ids:
+        try:
+            uuid_list.append(uuid.UUID(sid))
+        except Exception:
+            pass
+
+    if not uuid_list:
+        raise HTTPException(status_code=400, detail="No valid student IDs provided.")
+
+    user_res = await db.execute(select(User).where(User.id.in_(uuid_list)))
+    user_map = {str(u.id): u for u in user_res.scalars().all()}
+
+    ttom_res = await db.execute(select(TTOMUser).where(TTOMUser.id.in_(uuid_list)))
+    ttom_map = {str(t.id): t for t in ttom_res.scalars().all()}
+
+    now_utc = datetime.now(timezone.utc)
+    end_time_str = (payload.end_time or "").strip() or now_utc.strftime("%I:%M %p")
+    start_time_str = (payload.start_time or "").strip()
+    dur_mins = float(payload.duration_minutes or 0.0)
+    dur_disp = (payload.duration_display or "").strip()
+
+    saved_count = 0
+    for sid_uuid in uuid_list:
+        sid_str = str(sid_uuid)
+        u_obj = user_map.get(sid_str)
+        t_obj = ttom_map.get(sid_str)
+        if u_obj:
+            s_name = u_obj.name or u_obj.email or "Student"
+            s_email = u_obj.email or ""
+            s_role = u_obj.role.value if hasattr(u_obj.role, "value") else str(u_obj.role)
+        elif t_obj:
+            s_name = t_obj.name or t_obj.mobile_number or "TTOM User"
+            s_email = ""
+            s_role = "ttom_user"
+        else:
+            continue
+
+        await db.execute(
+            text("""
+                INSERT INTO chart_student_completions (
+                    id, chart_id, chart_name, module, facet, phase, day,
+                    student_id, student_name, student_email, student_role,
+                    start_time, end_time, duration_minutes, duration_display,
+                    marked_by_user_id, marked_by_name, marked_by_role, is_bulk, created_at
+                ) VALUES (
+                    :id, :chart_id, :chart_name, :module, :facet, :phase, :day,
+                    :student_id, :student_name, :student_email, :student_role,
+                    :start_time, :end_time, :duration_minutes, :duration_display,
+                    :marked_by_user_id, :marked_by_name, :marked_by_role, :is_bulk, :created_at
+                )
+                ON CONFLICT (chart_id, day, student_id) DO UPDATE SET
+                    chart_name = EXCLUDED.chart_name,
+                    start_time = EXCLUDED.start_time,
+                    end_time = EXCLUDED.end_time,
+                    duration_minutes = EXCLUDED.duration_minutes,
+                    duration_display = EXCLUDED.duration_display,
+                    marked_by_user_id = EXCLUDED.marked_by_user_id,
+                    marked_by_name = EXCLUDED.marked_by_name,
+                    marked_by_role = EXCLUDED.marked_by_role,
+                    is_bulk = EXCLUDED.is_bulk,
+                    created_at = EXCLUDED.created_at
+            """),
+            {
+                "id": uuid.uuid4(),
+                "chart_id": chart_id,
+                "chart_name": payload.chart_name or f"MDL{payload.module} FCT{payload.facet} PHS{payload.phase}",
+                "module": payload.module,
+                "facet": payload.facet,
+                "phase": payload.phase,
+                "day": payload.day,
+                "student_id": sid_uuid,
+                "student_name": s_name,
+                "student_email": s_email,
+                "student_role": s_role,
+                "start_time": start_time_str,
+                "end_time": end_time_str,
+                "duration_minutes": dur_mins,
+                "duration_display": dur_disp,
+                "marked_by_user_id": current_user.id,
+                "marked_by_name": marker_name,
+                "marked_by_role": marker_role,
+                "is_bulk": bool(payload.is_bulk),
+                "created_at": now_utc,
+            },
+        )
+        saved_count += 1
+
+    await db.commit()
+    return {
+        "status": "success",
+        "saved_count": saved_count,
+        "end_time": end_time_str,
+        "duration_display": dur_disp,
+        "marked_by_name": marker_name,
+        "marked_by_role": marker_role,
+        "message": f"Marked Day {payload.day} Done for {saved_count} student(s) (Duration: {dur_disp or 'Recorded'}).",
+    }
+
+
+@router.delete("/reading-plans/{chart_id}/students/done/{student_id}")
+async def unmark_chart_student_done(
+    chart_id: str,
+    student_id: str,
+    day: int = 1,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    await _ensure_chart_students_table_ready(db)
+    marker_role = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
+    if marker_role == "student" and student_id != str(current_user.id):
+        raise HTTPException(status_code=403, detail="Students can only undo their own completion.")
+
+    try:
+        sid_uuid = uuid.UUID(student_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid student ID")
+
+    await db.execute(
+        text("""
+            DELETE FROM chart_student_completions
+            WHERE chart_id = :cid AND day = :day AND student_id = :sid
+        """),
+        {"cid": chart_id, "day": int(day), "sid": sid_uuid},
+    )
+    await db.commit()
+    return {"status": "success", "message": f"Unmarked Day {day} Done."}
+
+
+@router.get("/reading-plans/{chart_id}/done-report")
+async def get_chart_done_report(
+    chart_id: str,
+    day: int = 0,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    await _ensure_chart_students_table_ready(db)
+    viewer_role = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
+
+    if day and int(day) > 0:
+        if viewer_role in ("student", "ttom_user"):
+            res = await db.execute(
+                text("""
+                    SELECT id, chart_id, chart_name, module, facet, phase, day,
+                           student_id, student_name, student_email, student_role,
+                           start_time, end_time, duration_minutes, duration_display,
+                           marked_by_name, marked_by_role, is_bulk, created_at
+                    FROM chart_student_completions
+                    WHERE chart_id = :cid AND day = :day AND student_id = :uid
+                    ORDER BY created_at DESC
+                """),
+                {"cid": chart_id, "day": int(day), "uid": current_user.id},
+            )
+        else:
+            res = await db.execute(
+                text("""
+                    SELECT id, chart_id, chart_name, module, facet, phase, day,
+                           student_id, student_name, student_email, student_role,
+                           start_time, end_time, duration_minutes, duration_display,
+                           marked_by_name, marked_by_role, is_bulk, created_at
+                    FROM chart_student_completions
+                    WHERE chart_id = :cid AND day = :day
+                    ORDER BY created_at DESC
+                """),
+                {"cid": chart_id, "day": int(day)},
+            )
+    else:
+        if viewer_role in ("student", "ttom_user"):
+            res = await db.execute(
+                text("""
+                    SELECT id, chart_id, chart_name, module, facet, phase, day,
+                           student_id, student_name, student_email, student_role,
+                           start_time, end_time, duration_minutes, duration_display,
+                           marked_by_name, marked_by_role, is_bulk, created_at
+                    FROM chart_student_completions
+                    WHERE chart_id = :cid AND student_id = :uid
+                    ORDER BY day ASC, created_at DESC
+                """),
+                {"cid": chart_id, "uid": current_user.id},
+            )
+        else:
+            res = await db.execute(
+                text("""
+                    SELECT id, chart_id, chart_name, module, facet, phase, day,
+                           student_id, student_name, student_email, student_role,
+                           start_time, end_time, duration_minutes, duration_display,
+                           marked_by_name, marked_by_role, is_bulk, created_at
+                    FROM chart_student_completions
+                    WHERE chart_id = :cid
+                    ORDER BY day ASC, created_at DESC
+                """),
+                {"cid": chart_id},
+            )
+
+    rows = res.mappings().all()
+    stu_uuids = []
+    for r in rows:
+        try:
+            stu_uuids.append(uuid.UUID(str(r["student_id"])))
+        except Exception:
+            pass
+    session_map = await _fetch_latest_sessions_map(db, stu_uuids)
+
+    records = []
+    for r in rows:
+        sid = str(r["student_id"])
+        sess = session_map.get(sid) or {}
+        c_at = r["created_at"]
+        records.append({
+            "id": str(r["id"]),
+            "chart_id": r["chart_id"],
+            "chart_name": r["chart_name"] or "",
+            "module": r["module"],
+            "facet": r["facet"],
+            "phase": r["phase"],
+            "day": int(r["day"]),
+            "student_id": sid,
+            "student_name": r["student_name"] or "Student",
+            "student_email": r["student_email"] or "",
+            "student_role": r["student_role"] or "student",
+            "login_time": sess.get("login_time"),
+            "logout_time": sess.get("logout_time"),
+            "session_status": sess.get("session_status") or "",
+            "start_time": r["start_time"] or "",
+            "done_time": r["end_time"] or "",
+            "done_at": c_at.isoformat() if hasattr(c_at, "isoformat") else (str(c_at) if c_at else None),
+            "duration_minutes": float(r["duration_minutes"] or 0),
+            "duration_display": r["duration_display"] or "",
+            "marked_by_name": r["marked_by_name"] or "",
+            "marked_by_role": r["marked_by_role"] or "",
+            "is_bulk": bool(r["is_bulk"]),
+        })
+
+    return {
+        "chart_id": chart_id,
+        "day": int(day),
+        "records": records,
+    }
+
+
+@router.get("/student-chart-report")
+async def get_student_chart_report(
+    chart_id: Optional[str] = None,
+    day: Optional[int] = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    await _ensure_chart_students_table_ready(db)
+    viewer_role = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
+
+    clauses = []
+    params = {}
+    if chart_id and chart_id.strip():
+        clauses.append("chart_id = :cid")
+        params["cid"] = chart_id.strip()
+    if day is not None and int(day) > 0:
+        clauses.append("day = :day")
+        params["day"] = int(day)
+    if viewer_role in ("student", "ttom_user"):
+        clauses.append("student_id = :uid")
+        params["uid"] = current_user.id
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+
+    res = await db.execute(
+        text(f"""
+            SELECT id, chart_id, chart_name, module, facet, phase, day,
+                   student_id, student_name, student_email, student_role,
+                   start_time, end_time, duration_minutes, duration_display,
+                   marked_by_user_id, marked_by_name, marked_by_role, is_bulk, created_at
+            FROM chart_student_completions
+            {where_sql}
+            ORDER BY created_at DESC
+            LIMIT 1000
+        """),
+        params,
+    )
+    rows = res.mappings().all()
+
+    stu_uuids = []
+    for r in rows:
+        try:
+            stu_uuids.append(uuid.UUID(str(r["student_id"])))
+        except Exception:
+            pass
+
+    session_map = await _fetch_latest_sessions_map(db, stu_uuids)
+
+    # Enrich student enrollment / group / location info
+    user_meta = {}
+    if stu_uuids:
+        loc_res = await db.execute(select(Location))
+        loc_map = {
+            l.id: " • ".join([p for p in [l.continent, l.country, l.city] if p])
+            for l in loc_res.scalars().all()
+        }
+        grp_res = await db.execute(select(StudentGroup))
+        grp_map = {g.id: g.name for g in grp_res.scalars().all()}
+
+        u_res = await db.execute(select(User).where(User.id.in_(stu_uuids)))
+        for u in u_res.scalars().all():
+            user_meta[str(u.id)] = {
+                "enrollment_number": u.enrollment_number or "",
+                "group_name": grp_map.get(u.group_id, ""),
+                "location_id": str(u.location_id) if u.location_id else None,
+                "location_name": loc_map.get(u.location_id, ""),
+            }
+
+    viewer_loc_id = None
+    if viewer_role == "leader":
+        _, v_loc, _ = await _resolve_user_location_and_name(db, current_user, viewer_role)
+        viewer_loc_id = str(v_loc) if v_loc else None
+
+    records = []
+    for r in rows:
+        sid = str(r["student_id"])
+        meta = user_meta.get(sid) or {}
+        if viewer_role == "leader" and viewer_loc_id:
+            s_loc = meta.get("location_id")
+            marked_by_me = str(r["marked_by_user_id"]) == str(current_user.id) if r["marked_by_user_id"] else False
+            if s_loc and s_loc != viewer_loc_id and not marked_by_me and sid != str(current_user.id):
+                continue
+
+        sess = session_map.get(sid) or {}
+        c_at = r["created_at"]
+        records.append({
+            "id": str(r["id"]),
+            "chart_id": r["chart_id"],
+            "chart_name": r["chart_name"] or f"MDL{r['module']} FCT{r['facet']} PHS{r['phase']}",
+            "module": r["module"],
+            "facet": r["facet"],
+            "phase": r["phase"],
+            "day": int(r["day"]),
+            "student_id": sid,
+            "student_name": r["student_name"] or "Student",
+            "student_email": r["student_email"] or "",
+            "student_role": r["student_role"] or "student",
+            "enrollment_number": meta.get("enrollment_number", ""),
+            "group_name": meta.get("group_name", ""),
+            "location_name": meta.get("location_name", ""),
+            "login_time": sess.get("login_time"),
+            "logout_time": sess.get("logout_time"),
+            "session_status": sess.get("session_status") or "",
+            "start_time": r["start_time"] or "",
+            "done_time": r["end_time"] or "",
+            "done_at": c_at.isoformat() if hasattr(c_at, "isoformat") else (str(c_at) if c_at else None),
+            "duration_minutes": float(r["duration_minutes"] or 0),
+            "duration_display": r["duration_display"] or "",
+            "marked_by_name": r["marked_by_name"] or "",
+            "marked_by_role": r["marked_by_role"] or "",
+            "is_bulk": bool(r["is_bulk"]),
+        })
+
+    return {"records": records}
 

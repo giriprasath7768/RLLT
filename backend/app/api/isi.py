@@ -1,5 +1,5 @@
 import uuid
-from typing import Optional, List
+from typing import Optional, List, Union
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -660,7 +660,7 @@ class TTomTReportSavePayload(BaseModel):
     phase: int = 1
     day: int = 1
     phase_days: Optional[int] = 30
-    art: Optional[str] = "0"
+    art: Optional[Union[str, int, float]] = "0"
     tracks: Optional[str] = ""
     filter_type: Optional[str] = "main"
     thumbs_up_count: int = 1
@@ -715,6 +715,8 @@ async def save_ttomt_report_record(
     else:
         student_category = getattr(current_user, "category", None)
 
+    day_str = str(payload.day).zfill(2)
+    art_str = str(payload.art) if payload.art is not None else "0"
     computed_banner = payload.banner_text or f"RLLT-MDL{payload.module} FCT{payload.facet} PHS{payload.phase} DAY {payload.day} DONE 😊 😊 😊 😊 😊 ✅"
     raw_color = (payload.color_code or payload.theme_color or "#37475A").strip()
     sticker_color = raw_color.upper() if raw_color.startswith("#") else "#37475A"
@@ -745,7 +747,7 @@ async def save_ttomt_report_record(
             "phase": payload.phase,
             "day": payload.day,
             "phase_days": payload.phase_days,
-            "art": payload.art or "0",
+            "art": art_str,
             "tracks": payload.tracks or "",
             "filter_type": payload.filter_type or "main",
             "thumbs_up_count": payload.thumbs_up_count or 1,
@@ -773,7 +775,7 @@ async def save_ttomt_report_record(
             "phase": payload.phase,
             "day": payload.day,
             "phase_days": payload.phase_days,
-            "art": payload.art or "0",
+            "art": art_str,
             "tracks": payload.tracks or "",
             "filter_type": payload.filter_type or "main",
             "thumbs_up_count": payload.thumbs_up_count or 1,

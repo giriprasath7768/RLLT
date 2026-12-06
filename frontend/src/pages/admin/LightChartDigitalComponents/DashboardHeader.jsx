@@ -17,7 +17,7 @@ const DashboardHeader = ({ globalStats }) => {
                         }}>D</span>
                     </div>
                     <div className="text-[9px] font-black text-[#1c4587] text-center leading-[1.2] tracking-widest mt-1 not-italic" style={{ fontFamily: 'Arial, sans-serif', fontStyle: 'normal', WebkitTextStroke: '0.4px #1c4587' }}>
-                        LIGHT CHART<br />DIGITAL
+                        LIGHT DIGITAL<br />CHART
                     </div>
                 </div>
 

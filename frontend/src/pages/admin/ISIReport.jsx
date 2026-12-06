@@ -10,6 +10,92 @@ const CHART_COLORS = [
     '#06b6d4', // Cyan
 ];
 
+const TRANSFORMATION_FILTERS = [
+    {
+        key: 'FAMILY',
+        label: 'Family',
+        hex: '#00B4FF',
+        darkText: true,
+        aliases: ['#00B4FF', '#00C0FF', '#00AEFF', '#1BC5FC', '#00BFFF'],
+    },
+    {
+        key: 'FINANCE',
+        label: 'Finance',
+        hex: '#00A651',
+        darkText: true,
+        aliases: ['#00A651', '#00A638', '#1ED700', '#10B981', '#16A34A', '#00A859'],
+    },
+    {
+        key: 'GOVERNMENT',
+        label: 'Government',
+        hex: '#3340CD',
+        darkText: false,
+        aliases: ['#3340CD', '#1B00A6', '#3B82F6', '#0000FF'],
+    },
+    {
+        key: 'SPIRITUALITY',
+        label: 'Spirituality',
+        hex: '#FAFA33',
+        darkText: true,
+        aliases: ['#FAFA33', '#FFEB00', '#EAB308', '#FFFF00'],
+    },
+    {
+        key: 'TALENT',
+        label: 'Talent',
+        hex: '#BB43B1',
+        darkText: false,
+        aliases: ['#BB43B1', '#A855F7', '#9B59B6', '#800080'],
+    },
+    {
+        key: 'TRAINING',
+        label: 'Training',
+        hex: '#FE6D01',
+        darkText: true,
+        aliases: ['#FE6D01', '#FF6C00', '#F97316', '#FF8000'],
+    },
+    {
+        key: 'SERVICE',
+        label: 'Service',
+        hex: '#FE0005',
+        darkText: false,
+        aliases: ['#FE0005', '#FF002B', '#EF4444', '#FF0000'],
+    },
+];
+
+const hexToRgbTuple = (hex) => {
+    const clean = String(hex || '').replace('#', '').trim();
+    if (clean.length !== 6) return null;
+    const n = parseInt(clean, 16);
+    if (isNaN(n)) return null;
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+};
+
+const resolveTransformationFromColor = (rawColor) => {
+    const norm = String(rawColor || '').trim().toUpperCase();
+    if (!norm) return null;
+    const exact = TRANSFORMATION_FILTERS.find((t) => t.aliases.includes(norm));
+    if (exact) return exact;
+    const rgb = hexToRgbTuple(norm);
+    if (!rgb) return null;
+    let best = null;
+    let bestDist = Infinity;
+    for (const t of TRANSFORMATION_FILTERS) {
+        for (const alias of t.aliases) {
+            const aRgb = hexToRgbTuple(alias);
+            if (!aRgb) continue;
+            const d =
+                (rgb[0] - aRgb[0]) ** 2 +
+                (rgb[1] - aRgb[1]) ** 2 +
+                (rgb[2] - aRgb[2]) ** 2;
+            if (d < bestDist) {
+                bestDist = d;
+                best = t;
+            }
+        }
+    }
+    return bestDist <= 12000 ? best : null;
+};
+
 const formatRoleLabel = (role) => {
     if (!role) return 'User';
     const r = String(role).toLowerCase();
@@ -958,6 +1044,7 @@ const ISIReport = () => {
     const [draftModule, setDraftModule] = useState('ALL');
     const [draftRole, setDraftRole] = useState('ALL');
     const [draftPhase, setDraftPhase] = useState('ALL');
+    const [draftTransformation, setDraftTransformation] = useState('ALL');
 
     // Applied filter states
     const [appliedFilters, setAppliedFilters] = useState({
@@ -968,6 +1055,7 @@ const ISIReport = () => {
         module: 'ALL',
         role: 'ALL',
         phase: 'ALL',
+        transformation: 'ALL',
     });
 
     const [showDatePopover, setShowDatePopover] = useState(false);
@@ -1061,6 +1149,12 @@ const ISIReport = () => {
                 String(r.phase) !== String(appliedFilters.phase)
             )
                 return false;
+            if (appliedFilters.transformation && appliedFilters.transformation !== 'ALL') {
+                const matchedTrans = resolveTransformationFromColor(r.color_code || r.theme_color);
+                if (!matchedTrans || matchedTrans.key !== appliedFilters.transformation) {
+                    return false;
+                }
+            }
 
             if (appliedFilters.dateFilterActive && r.created_at) {
                 const recordDate = new Date(r.created_at);
@@ -1090,9 +1184,22 @@ const ISIReport = () => {
                 (r.category || '').toLowerCase().includes(q) ||
                 (r.location_name || '').toLowerCase().includes(q) ||
                 (r.color_code || '').toLowerCase().includes(q) ||
+                (resolveTransformationFromColor(r.color_code || r.theme_color)?.label || '').toLowerCase().includes(q) ||
                 (r.banner_text || '').toLowerCase().includes(q)
         );
     }, [filteredRecords, tableSearch]);
+
+    const transformationCounts = useMemo(() => {
+        const counts = { ALL: records.length };
+        TRANSFORMATION_FILTERS.forEach((t) => {
+            counts[t.key] = 0;
+        });
+        records.forEach((r) => {
+            const matched = resolveTransformationFromColor(r.color_code || r.theme_color);
+            if (matched) counts[matched.key] = (counts[matched.key] || 0) + 1;
+        });
+        return counts;
+    }, [records]);
 
     const totalPages = Math.max(1, Math.ceil(searchedTableRecords.length / rowsPerPage));
     const safeCurrentPage = Math.min(currentPage, totalPages);
@@ -1262,6 +1369,7 @@ const ISIReport = () => {
             module: draftModule,
             role: draftRole,
             phase: draftPhase,
+            transformation: draftTransformation,
         });
         setShowDatePopover(false);
     };
@@ -1274,6 +1382,7 @@ const ISIReport = () => {
         setDraftModule('ALL');
         setDraftRole('ALL');
         setDraftPhase('ALL');
+        setDraftTransformation('ALL');
         setAppliedFilters({
             startDate: '2026-10-01',
             endDate: '2026-10-31',
@@ -1282,6 +1391,7 @@ const ISIReport = () => {
             module: 'ALL',
             role: 'ALL',
             phase: 'ALL',
+            transformation: 'ALL',
         });
         setShowDatePopover(false);
     };
@@ -1552,6 +1662,27 @@ const ISIReport = () => {
                             </div>
                         )}
 
+                        {/* Transformation Filter Dropdown */}
+                        <div className="relative flex-1 min-w-[165px] max-w-[220px]">
+                            <select
+                                value={draftTransformation}
+                                onChange={(e) => {
+                                    const val = e.target.value;
+                                    setDraftTransformation(val);
+                                    setAppliedFilters((prev) => ({ ...prev, transformation: val }));
+                                }}
+                                className="w-full h-[42px] pl-3.5 pr-9 rounded-lg border border-slate-200 bg-white hover:border-slate-300 text-[13.5px] text-slate-700 font-medium appearance-none focus:outline-none focus:border-blue-500 cursor-pointer"
+                            >
+                                <option value="ALL">All Transformations</option>
+                                {TRANSFORMATION_FILTERS.map((t) => (
+                                    <option key={t.key} value={t.key}>
+                                        {t.label} ({transformationCounts[t.key] || 0})
+                                    </option>
+                                ))}
+                            </select>
+                            <i className="pi pi-chevron-down text-slate-500 text-xs absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                        </div>
+
                         {/* Apply Button */}
                         <button
                             type="button"
@@ -1569,6 +1700,61 @@ const ISIReport = () => {
                         >
                             Reset
                         </button>
+                    </div>
+
+                    {/* TRANSFORMATION COLOR FILTER PILLS ROW */}
+                    <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                        <span className="text-[12px] font-bold text-slate-500 uppercase tracking-wider mr-1">
+                            Transformations:
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setDraftTransformation('ALL');
+                                setAppliedFilters((prev) => ({ ...prev, transformation: 'ALL' }));
+                            }}
+                            className={`h-[32px] px-3 rounded-full text-xs font-bold border transition-all cursor-pointer ${
+                                appliedFilters.transformation === 'ALL'
+                                    ? 'bg-[#0f172a] text-white border-[#0f172a] shadow-xs'
+                                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                            }`}
+                        >
+                            All ({transformationCounts.ALL || 0})
+                        </button>
+                        {TRANSFORMATION_FILTERS.map((t) => {
+                            const isSelected = appliedFilters.transformation === t.key;
+                            return (
+                                <button
+                                    key={t.key}
+                                    type="button"
+                                    onClick={() => {
+                                        const nextVal = isSelected ? 'ALL' : t.key;
+                                        setDraftTransformation(nextVal);
+                                        setAppliedFilters((prev) => ({ ...prev, transformation: nextVal }));
+                                    }}
+                                    className={`h-[32px] px-3 rounded-full text-xs font-bold border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                                        isSelected
+                                            ? `${t.darkText ? 'text-[#0f172a]' : 'text-white'} shadow-sm scale-[1.03]`
+                                            : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50'
+                                    }`}
+                                    style={
+                                        isSelected
+                                            ? { backgroundColor: t.hex, borderColor: t.hex }
+                                            : undefined
+                                    }
+                                    title={`Filter by ${t.label} (${t.hex})`}
+                                >
+                                    <span
+                                        className="w-3 h-3 rounded-full border border-black/20 shrink-0"
+                                        style={{ backgroundColor: t.hex }}
+                                    />
+                                    <span>{t.label}</span>
+                                    <span className="opacity-75 text-[11px]">
+                                        ({transformationCounts[t.key] || 0})
+                                    </span>
+                                </button>
+                            );
+                        })}
                     </div>
 
                     {/* NAVIGATION BUTTONS ROW BELOW APPLY & RESET */}
@@ -1975,9 +2161,15 @@ const ISIReport = () => {
                                         </tr>
                                     ) : (
                                         paginatedTableRecords.map((r, idx) => {
-                                            const bgHex = (r.color_code || '#00AEFF').toUpperCase();
-                                            const isDarkSticker =
-                                                bgHex === '#1B00A6' || bgHex === '#FF002B';
+                                            const bgHex = (r.color_code || r.theme_color || '#00B4FF').toUpperCase();
+                                            const matchedTrans = resolveTransformationFromColor(bgHex);
+                                            const isDarkSticker = matchedTrans
+                                                ? !matchedTrans.darkText
+                                                : bgHex === '#1B00A6' ||
+                                                  bgHex === '#FF002B' ||
+                                                  bgHex === '#3340CD' ||
+                                                  bgHex === '#BB43B1' ||
+                                                  bgHex === '#FE0005';
                                             const isWhiteSticker = bgHex === '#FFFFFF';
                                             const dailyCount = Number(r.daily_isi_count) || 0;
                                             const ableCount = Number(r.able_again_count) || 0;
@@ -2073,8 +2265,15 @@ const ISIReport = () => {
                                                                     backgroundColor: bgHex,
                                                                 }}
                                                             />
-                                                            <span className="text-xs font-mono font-semibold text-slate-700">
-                                                                {bgHex}
+                                                            <span className="flex flex-col leading-tight">
+                                                                {matchedTrans && (
+                                                                    <span className="text-xs font-bold text-slate-800">
+                                                                        {matchedTrans.label}
+                                                                    </span>
+                                                                )}
+                                                                <span className="text-[11px] font-mono font-semibold text-slate-500">
+                                                                    {bgHex}
+                                                                </span>
                                                             </span>
                                                         </span>
                                                     </td>

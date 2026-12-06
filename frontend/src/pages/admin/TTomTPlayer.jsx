@@ -295,14 +295,22 @@ const explodeBookString = (str, booksDB) => {
     const getFullName = (abbr) => {
         let lookup = abbr.trim().toUpperCase();
         if (lookup === 'PRO') lookup = 'PROVERBS';
+        const compactLookup = lookup.replace(/[.\s]+/g, '');
+        const compactRaw = abbr.trim().toUpperCase().replace(/[.\s]+/g, '');
 
         if (!booksDB || !booksDB.length) return toTitleCase(lookup);
-        const book = booksDB.find(b =>
-            (b.short_form || '').trim().toUpperCase() === lookup ||
-            (b.name || '').trim().toUpperCase() === lookup ||
-            (b.short_form || '').trim().toUpperCase() === abbr.trim().toUpperCase() ||
-            (b.name || '').trim().toUpperCase() === abbr.trim().toUpperCase()
-        );
+        const book = booksDB.find(b => {
+            const sf = (b.short_form || '').trim().toUpperCase();
+            const nm = (b.name || '').trim().toUpperCase();
+            return (
+                sf === lookup ||
+                nm === lookup ||
+                sf === abbr.trim().toUpperCase() ||
+                nm === abbr.trim().toUpperCase() ||
+                (sf && (sf.replace(/[.\s]+/g, '') === compactLookup || sf.replace(/[.\s]+/g, '') === compactRaw)) ||
+                (nm && (nm.replace(/[.\s]+/g, '') === compactLookup || nm.replace(/[.\s]+/g, '') === compactRaw))
+            );
+        });
         return book ? toTitleCase(book.name.trim()) : toTitleCase(lookup);
     };
 
@@ -357,7 +365,7 @@ const TTomTPlayer = () => {
     const [isPlaying, setIsPlaying] = useState(false);
     const [showWisdom, setShowWisdom] = useState(false);
     const [showVideoPlayer, setShowVideoPlayer] = useState(false);
-    const [selectedDay, setSelectedDay] = useState(1);
+    const [selectedDay, setSelectedDay] = useState(() => Number(location.state?.initialDay) || 1);
     const [booksDB, setBooksDB] = useState([]);
     const [chaptersDB, setChaptersDB] = useState([]);
     const [contentDB, setContentDB] = useState([]);
@@ -395,17 +403,7 @@ const TTomTPlayer = () => {
             .catch(err => console.log('Touch count update skipped:', err?.response?.status));
     };
 
-    const [finishedDays, setFinishedDays] = useState(() => {
-        try {
-            return new Set(JSON.parse(localStorage.getItem('finished_days_ttomt') || '[]'));
-        } catch {
-            return new Set();
-        }
-    });
-
-    useEffect(() => {
-        localStorage.setItem('finished_days_ttomt', JSON.stringify([...finishedDays]));
-    }, [finishedDays]);
+    const [finishedDays, setFinishedDays] = useState(() => new Set());
 
     const playerRef = useRef(null);
     const [playerWidth, setPlayerWidth] = useState(420);
@@ -506,7 +504,7 @@ const TTomTPlayer = () => {
         const onEnd = () => {
             setIsPlaying(false);
             if (!playerStateRef.current) return;
-            const { activeTrackName: currTrack, playlistBooks: currPlaylist, contentDB: currDB, activeLanguage: currLang, selectedDay } = playerStateRef.current;
+            const { activeTrackName: currTrack, playlistBooks: currPlaylist, contentDB: currDB, activeLanguage: currLang, selectedDay, chartDoneStorageKey: currStorageKey } = playerStateRef.current;
 
             if (!currTrack || !currPlaylist) return;
 
@@ -551,10 +549,22 @@ const TTomTPlayer = () => {
                     }
                 }
                 if (!foundNext) {
-                    setFinishedDays(prev => new Set(prev).add(selectedDay));
+                    setFinishedDays(prev => {
+                        const next = new Set(prev).add(selectedDay);
+                        if (currStorageKey) {
+                            try { localStorage.setItem(currStorageKey, JSON.stringify([...next])); } catch { }
+                        }
+                        return next;
+                    });
                 }
             } else if (currentIndex !== -1 && currentIndex === currPlaylist.length - 1) {
-                setFinishedDays(prev => new Set(prev).add(selectedDay));
+                setFinishedDays(prev => {
+                    const next = new Set(prev).add(selectedDay);
+                    if (currStorageKey) {
+                        try { localStorage.setItem(currStorageKey, JSON.stringify([...next])); } catch { }
+                    }
+                    return next;
+                });
             }
         };
 
@@ -775,7 +785,17 @@ const TTomTPlayer = () => {
         let is24x7 = false;
         try { is24x7 = JSON.stringify(parsedPayload).includes('"m4b"'); } catch (e) { }
 
-        if (filter === 'morning_evening') {
+        if (filter === 'reading_plan' || Array.isArray(dayNode.morningRaw) || Array.isArray(dayNode.eveningRaw)) {
+            const morningRaw = Array.isArray(dayNode.morningRaw)
+                ? dayNode.morningRaw.filter(Boolean)
+                : [dayNode.m1b, dayNode.m2b, dayNode.m3b_morning].filter(Boolean);
+            morningRaw.forEach(str => explodeBookString(str, booksDB).forEach(b => fullList.push({ name: b, type: 'morning' })));
+
+            const eveningRaw = Array.isArray(dayNode.eveningRaw)
+                ? dayNode.eveningRaw.filter(Boolean)
+                : [dayNode.m3b_evening, dayNode.m3b_slot3].filter(Boolean);
+            eveningRaw.forEach(str => explodeBookString(str, booksDB).forEach(b => fullList.push({ name: b, type: 'evening' })));
+        } else if (filter === 'morning_evening') {
             if (is24x7) {
                 const morningRaw = [dayNode.m1b, dayNode.m2b, dayNode.m3b, dayNode.m4b_morning].filter(Boolean);
                 morningRaw.forEach(str => explodeBookString(str, booksDB).forEach(b => fullList.push({ name: b, type: 'morning' })));
@@ -790,7 +810,7 @@ const TTomTPlayer = () => {
                 eveningRaw.forEach(str => explodeBookString(str, booksDB).forEach(b => fullList.push({ name: b, type: 'evening' })));
             }
         } else {
-            const defaultRaw = [dayNode.m1b, dayNode.m2b, dayNode.m3b, dayNode.m3b_morning, dayNode.m3b_evening, dayNode.m4b, dayNode.m4b_morning, dayNode.m4b_evening].filter(Boolean);
+            const defaultRaw = [dayNode.m1b, dayNode.m2b, dayNode.m3b, dayNode.m3b_morning, dayNode.m3b_evening, dayNode.m3b_slot3, dayNode.m4b, dayNode.m4b_morning, dayNode.m4b_evening].filter(Boolean);
             defaultRaw.forEach(str => explodeBookString(str, booksDB).forEach(b => fullList.push({ name: b, type: 'default' })));
         }
 
@@ -798,14 +818,78 @@ const TTomTPlayer = () => {
     }, [activeDayNode, booksDB, location.state?.filter, fetchedFilter, parsedPayload]);
 
     useEffect(() => {
-        playerStateRef.current = { activeTrackName, playlistBooks, contentDB, activeLanguage, selectedDay };
-    }, [activeTrackName, playlistBooks, contentDB, activeLanguage, selectedDay]);
+        if (location.state?.initialDay) {
+            setSelectedDay(Number(location.state.initialDay) || 1);
+            setActiveTrackName('');
+        }
+    }, [location.state?.initialDay, location.state?.payload]);
+
+    // Unique per-chart localStorage key so "Done" days belong strictly to this specific chart
+    const chartDoneStorageKey = React.useMemo(() => {
+        const filterVal = location.state?.filter || fetchedFilter || 'main';
+        const chartIdVal = location.state?.chartId || location.state?.readingPlanId || null;
+        if (chartIdVal) {
+            return `finished_days_ttomt_chart_${chartIdVal}_${filterVal}_d${availableDays}`;
+        }
+        // Deterministic lightweight hash of payload days so two charts with identical M/F/P but different schedules never collide
+        let sig = '';
+        if (Array.isArray(parsedPayload) && parsedPayload.length > 0) {
+            const flatDays = [];
+            parsedPayload.forEach(ch => {
+                if (Array.isArray(ch?.days)) {
+                    ch.days.forEach(d => {
+                        flatDays.push(`${d.day ?? ''}:${d.m1b ?? ''}|${d.m2b ?? ''}|${d.m3b ?? ''}|${d.m3b_morning ?? ''}|${d.m3b_evening ?? ''}|${d.m4b ?? ''}`);
+                    });
+                }
+            });
+            let h = 2166136261;
+            const raw = flatDays.join(';');
+            for (let i = 0; i < raw.length; i++) {
+                h ^= raw.charCodeAt(i);
+                h = Math.imul(h, 16777619);
+            }
+            sig = `_${(h >>> 0).toString(36)}`;
+        }
+        return `finished_days_ttomt_m${moduleVal}_f${facetVal}_p${phaseVal}_${filterVal}_d${availableDays}${sig}`;
+    }, [location.state?.chartId, location.state?.readingPlanId, location.state?.filter, fetchedFilter, moduleVal, facetVal, phaseVal, availableDays, parsedPayload]);
+
+    useEffect(() => {
+        try {
+            const raw = localStorage.getItem(chartDoneStorageKey);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                setFinishedDays(Array.isArray(parsed) ? new Set(parsed.map(Number)) : new Set());
+            } else {
+                setFinishedDays(new Set());
+            }
+        } catch {
+            setFinishedDays(new Set());
+        }
+    }, [chartDoneStorageKey]);
+
+    const markDayFinished = React.useCallback((dayNum) => {
+        setFinishedDays(prev => {
+            const next = new Set(prev);
+            next.add(Number(dayNum));
+            try {
+                localStorage.setItem(chartDoneStorageKey, JSON.stringify([...next]));
+            } catch { }
+            return next;
+        });
+    }, [chartDoneStorageKey]);
+
+    useEffect(() => {
+        playerStateRef.current = { activeTrackName, playlistBooks, contentDB, activeLanguage, selectedDay, chartDoneStorageKey };
+    }, [activeTrackName, playlistBooks, contentDB, activeLanguage, selectedDay, chartDoneStorageKey]);
 
     const completedDays = finishedDays;
 
     useEffect(() => {
-        if (!activeTrackName && playlistBooks && playlistBooks.length > 0) {
-            setActiveTrackName(playlistBooks[0].name);
+        if (playlistBooks && playlistBooks.length > 0) {
+            const existsInCurrent = playlistBooks.some(b => b.name === activeTrackName);
+            if (!activeTrackName || !existsInCurrent) {
+                setActiveTrackName(playlistBooks[0].name);
+            }
         }
     }, [playlistBooks, activeTrackName]);
     const placeholderImg = "/lighthouse.jpeg";
@@ -819,7 +903,7 @@ const TTomTPlayer = () => {
         if (isSavingReport) return;
         setIsSavingReport(true);
         setReportFeedback(null);
-        setFinishedDays(prev => new Set(prev).add(selectedDay));
+        markDayFinished(selectedDay);
         incrementReadingPlanTouch();
 
         try {
@@ -840,7 +924,7 @@ const TTomTPlayer = () => {
                     phase: Number(phaseVal) || 1,
                     day: Number(selectedDay) || 1,
                     phase_days: Number(availableDays) || 30,
-                    art: activeDayNode?.art || '0',
+                    art: String(activeDayNode?.art ?? '0'),
                     tracks: tracksStr,
                     filter_type: location.state?.filter || fetchedFilter || 'main',
                     thumbs_up_count: 1,

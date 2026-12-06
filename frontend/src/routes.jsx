@@ -39,6 +39,7 @@ import CreateContent from './pages/admin/CreateContent';
 import SevenTNTMainChart from './pages/admin/SevenTNTMainChart';
 import LightChart from './pages/admin/LightChart';
 import StudentReport from './pages/admin/StudentReport';
+import StudentChartReport from './pages/admin/StudentChartReport';
 import HoneycombReport from './pages/admin/HoneycombReport';
 import OfflineReports from './pages/admin/OfflineReports';
 import UserSessionTracking from './pages/admin/UserSessionTracking';
@@ -80,6 +81,8 @@ import EvaluateAssignments from './pages/admin/EvaluateAssignments';
 import Shanaz357 from './pages/admin/Shanaz357';
 import ReadingPlan from './pages/admin/ReadingPlan';
 import ReadingPlanView from './pages/admin/ReadingPlanView';
+import ReadingPlanStudentView from './pages/admin/ReadingPlanStudentView';
+import ChartStudents from './pages/admin/ChartStudents';
 import ReadingPlanListing from './pages/admin/ReadingPlanListing';
 import LightChartDigital from './pages/admin/LightChartDigital';
 import ISI from './pages/admin/ISI';
@@ -169,6 +172,8 @@ const AppRoutes = () => {
                 <Route path="/admin/chart-listing/main-chart" element={<MainChartView />} />
                 <Route path="/admin/chart-listing/reading-plan" element={<ReadingPlanListing />} />
                 <Route path="/admin/reading-plan/view" element={<ReadingPlanView />} />
+                <Route path="/admin/reading-plan/student-view" element={<ReadingPlanStudentView />} />
+                <Route path="/admin/reading-plan/chart-students" element={<ChartStudents />} />
                 <Route path="/admin/chart-listing/morning-evening-chart" element={<MorningEveningChart />} />
                 <Route path="/admin/chart-listing/dl-size-chart" element={<DLSizeChart />} />
                 <Route path="/admin/chart-listing/twenty-four-seven-dl-size-chart" element={<TwentyFourSevenDLSizeChart />} />
@@ -197,6 +202,7 @@ const AppRoutes = () => {
                     <Route path="/admin/chart-creation/7tnt-day-cycle" element={<SevenTNTDayCycleChart />} />
                     <Route path="/admin/chart-listing/light-chart" element={<LightChart />} />
                     <Route path="/admin/reports/student-report" element={<StudentReport />} />
+                    <Route path="/admin/reports/student-chart-report" element={<StudentChartReport />} />
                     <Route path="/admin/reports/honeycomb-report" element={<HoneycombReport />} />
                     <Route path="/admin/reports/isi-report" element={<ISIReport />} />
                     <Route path="/admin/reports/ttomt-report" element={<TTomTReport />} />
@@ -252,6 +258,7 @@ const AppRoutes = () => {
                 <Route path="/dashboard/student/isi" element={<ISI />} />
                 <Route path="/dashboard/student/isi-report" element={<ISIReport />} />
                 <Route path="/dashboard/student/ttomt-report" element={<TTomTReport />} />
+                <Route path="/dashboard/student/student-chart-report" element={<StudentChartReport />} />
                 <Route path="/dashboard/student/recordings" element={<Recordings />} />
                 <Route path="/dashboard/student/classroom" element={<StudentClassroom />} />
                 <Route path="/dashboard/student/classroom/assignments" element={<StudentAssignments />} />
@@ -265,6 +272,8 @@ const AppRoutes = () => {
                 <Route path="/dashboard/student/chart-listing/main-chart" element={<MainChartView />} />
                 <Route path="/dashboard/student/chart-listing/reading-plan" element={<ReadingPlanListing />} />
                 <Route path="/dashboard/student/reading-plan/view" element={<ReadingPlanView />} />
+                <Route path="/dashboard/student/reading-plan/student-view" element={<ReadingPlanStudentView />} />
+                <Route path="/dashboard/student/reading-plan/chart-students" element={<ChartStudents />} />
                 <Route path="/dashboard/student/chart-listing/357-chart" element={<DynamicCycleChartView />} />
                 <Route path="/dashboard/student/chart-listing/7tnt-main-chart" element={<SevenTNTMainChartView />} />
                 <Route path="/dashboard/student/chart-listing/7tnt-weekly-chart" element={<SevenTNTWeeklyChart />} />
