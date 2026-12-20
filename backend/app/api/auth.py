@@ -111,21 +111,36 @@ async def login_access_token(
     """
     OAuth2 compatible token login, get an access token for future requests
     """
+    from sqlalchemy import func
     email_clean = form_data.username.strip()
     pwd_clean = form_data.password.strip()
-    result = await db.execute(select(User).where(User.email == email_clean))
+    result = await db.execute(select(User).where(func.lower(User.email) == email_clean.lower()))
     user = result.scalars().first()
-    
-    if user:
-        if not security.verify_password(pwd_clean, user.hashed_password):
-            raise HTTPException(status_code=400, detail="Incorrect email or password")
-        elif not user.is_active:
+    is_shema_login = False
+    shema_user_obj = None
+
+    if user and security.verify_password(pwd_clean, user.hashed_password):
+        if not user.is_active:
             raise HTTPException(status_code=400, detail="Inactive user")
-        
         role_name = user.role.value if hasattr(user.role, 'value') else str(user.role)
         target_subject = user.id
     else:
-        raise HTTPException(status_code=400, detail="Incorrect email or password")
+        # Check SHEMA registered users by email (case-insensitive) or mobile number
+        # (Also allows an email that exists in `users` with a different password to log in as a SHEMA user)
+        from app.db.models import SHEMAUser
+        shema_res = await db.execute(
+            select(SHEMAUser).where(
+                (func.lower(SHEMAUser.email) == email_clean.lower()) | (SHEMAUser.mobile_number == email_clean)
+            )
+        )
+        shema_user_obj = shema_res.scalars().first()
+        if not shema_user_obj or not security.verify_password(pwd_clean, shema_user_obj.password_hash):
+            raise HTTPException(status_code=400, detail="Incorrect email or password")
+        if not shema_user_obj.is_active:
+            raise HTTPException(status_code=400, detail="Inactive user")
+        is_shema_login = True
+        role_name = "shema_user"
+        target_subject = shema_user_obj.id
 
     try:
         access_token = security.create_access_token(
@@ -146,15 +161,22 @@ async def login_access_token(
         from datetime import timezone
         from app.db.models import UserSession
         await _ensure_user_sessions_table_ready(db)
-        display_name, loc_id, loc_name = await _resolve_user_location_and_name(db, user, role_name)
+        if is_shema_login and shema_user_obj:
+            display_name, loc_id, loc_name = await _resolve_user_location_and_name(db, shema_user_obj, role_name)
+            sess_user_id = shema_user_obj.id
+            sess_email = shema_user_obj.email
+        else:
+            display_name, loc_id, loc_name = await _resolve_user_location_and_name(db, user, role_name)
+            sess_user_id = user.id
+            sess_email = user.email
         ip_addr = request.client.host if request.client else None
         ua_str = request.headers.get("user-agent", "")[:255]
 
         new_session = UserSession(
             id=session_uuid,
-            user_id=user.id,
+            user_id=sess_user_id,
             user_name=display_name,
-            email=user.email,
+            email=sess_email,
             role=role_name,
             location_id=loc_id,
             location_name=loc_name,
@@ -359,7 +381,7 @@ async def get_current_user(request: Request, db: AsyncSession = Depends(get_db))
     
     if not user:
         # Fallback to check TTOMUser table natively
-        from app.db.models import TTOMUser
+        from app.db.models import TTOMUser, SHEMAUser
         ttom_result = await db.execute(select(TTOMUser).where(TTOMUser.id == user_id))
         ttom_user = ttom_result.scalars().first()
         
@@ -372,6 +394,25 @@ async def get_current_user(request: Request, db: AsyncSession = Depends(get_db))
                 assessment_status = "pending"
                 assessment_marks = None
             return MockUser()
+
+        # Fallback to check SHEMAUser table
+        shema_result = await db.execute(select(SHEMAUser).where(SHEMAUser.id == user_id))
+        shema_user = shema_result.scalars().first()
+        if shema_user:
+            class MockSHEMAUser:
+                id = shema_user.id
+                email = shema_user.email
+                name = shema_user.name
+                mobile_number = shema_user.mobile_number
+                address = shema_user.address
+                location_id = shema_user.location_id
+                hashed_password = shema_user.password_hash
+                role = "shema_user"
+                is_active = shema_user.is_active
+                theme_config = None
+                assessment_status = "pending"
+                assessment_marks = None
+            return MockSHEMAUser()
             
         raise HTTPException(status_code=404, detail="User not found")
         
@@ -402,7 +443,7 @@ async def get_current_user_optional(request: Request, db: AsyncSession = Depends
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalars().first()
     if not user:
-        from app.db.models import TTOMUser
+        from app.db.models import TTOMUser, SHEMAUser
         ttom_result = await db.execute(select(TTOMUser).where(TTOMUser.id == user_id))
         ttom_user = ttom_result.scalars().first()
         if ttom_user:
@@ -417,6 +458,23 @@ async def get_current_user_optional(request: Request, db: AsyncSession = Depends
                 assessment_status = "pending"
                 assessment_marks = None
             return MockUser()
+        shema_result = await db.execute(select(SHEMAUser).where(SHEMAUser.id == user_id))
+        shema_user = shema_result.scalars().first()
+        if shema_user:
+            class MockSHEMAUser:
+                id = shema_user.id
+                email = shema_user.email
+                name = shema_user.name
+                mobile_number = shema_user.mobile_number
+                address = shema_user.address
+                location_id = shema_user.location_id
+                hashed_password = shema_user.password_hash
+                role = "shema_user"
+                is_active = shema_user.is_active
+                theme_config = None
+                assessment_status = "pending"
+                assessment_marks = None
+            return MockSHEMAUser()
     return user
 
 @router.get("/me", response_model=UserInfo)

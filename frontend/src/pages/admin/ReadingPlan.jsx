@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { Tooltip } from 'primereact/tooltip';
 import { Toast } from 'primereact/toast';
-import { extractBooksAndAuthors } from '../../utils/bookUtils';
+import { extractBooksAndAuthors, formatBookHoverTooltip } from '../../utils/bookUtils';
+import InstantBookTooltip from '../../components/common/InstantBookTooltip';
 
 
 const parseTime = (t) => {
@@ -665,18 +665,22 @@ const ReadingPlan = () => {
         let fullName = meta ? meta.name : (book?.name || matchedCode || 'Book');
         const rawUpper = ((book?.name || '') + ' ' + (book?.short_form || '')).toUpperCase();
         if (!meta) {
-            if (rawUpper.includes('119')) fullName = 'Psalms 119';
-            else if (rawUpper.includes('DAVID') || rawUpper.includes('75')) fullName = 'Psalms of David';
+            if (rawUpper.includes('119')) fullName = 'PSALMS 119';
+            else if (rawUpper.includes('DAVID') || rawUpper.includes('75')) fullName = 'PSALMS OF DAVID';
         }
 
-        const bChaps = book ? chaptersDB.filter(c => c.book_id === book.id) : [];
-        let count = meta ? meta.chapters : (bChaps.length || book?.total_chapters || 0);
-        if (!meta) {
-            if (rawUpper.includes('119')) count = 1;
-            else if ((rawUpper.includes('DAVID') || rawUpper.includes('75')) && count === 0) count = 75;
-        }
+        const fallbackChapters = meta
+            ? meta.chapters
+            : rawUpper.includes('119')
+                ? 1
+                : (rawUpper.includes('DAVID') || rawUpper.includes('75'))
+                    ? 75
+                    : 0;
 
-        return `${fullName} - ${count} ${count === 1 ? 'Chapter' : 'Chapters'}`;
+        return formatBookHoverTooltip(book, chaptersDB, {
+            name: fullName,
+            chapters: fallbackChapters
+        });
     };
 
     const uniqueModules = (() => {
@@ -1936,7 +1940,6 @@ const ReadingPlan = () => {
                     }`}
                     onClick={() => book && toggleFn(book.id)}
                     data-pr-tooltip={tooltipText}
-                    title={tooltipText}
                 >
                     <span>{bookCode}</span>
                     {showEditSegments && assignedSegNums.length > 0 && (
@@ -1958,11 +1961,7 @@ const ReadingPlan = () => {
     return (
         <div className="min-h-screen bg-white p-2 sm:p-8 flex flex-col items-center justify-start font-sans">
             <Toast ref={toast} />
-            <Tooltip
-                key={`tooltip_${booksDB.length}_${chaptersDB.length}_${showCalendarModal}_${showFreqBooks}`}
-                target=".book-tooltip-item"
-                position="top"
-            />
+            <InstantBookTooltip targetSelector=".book-tooltip-item" />
             <div className="bg-[#fcf8ef] rounded-[20px] w-full max-w-[650px] pt-4 px-4 pb-2 sm:pt-8 sm:px-8 sm:pb-3 gold-3d-border relative mt-4 sm:mt-0 mb-8 sm:mb-0">
                 {/* Decorative dots in corners */}
                 <div className="absolute top-2 left-2 w-1.5 h-1.5 rounded-full bg-[#d3c09b]"></div>
@@ -2933,10 +2932,10 @@ const ReadingPlan = () => {
                                 const proBook = booksDB.find(b => isBookMatch('PRO', b));
 
                                 const freqItems = [
-                                    { label: 'PRO', book: proBook, code: 'PRO', fallbackTooltip: 'Proverbs - 31 Chapters' },
-                                    { label: 'PSA', book: psaBook, code: 'PSA', fallbackTooltip: 'Psalms - 150 Chapters' },
-                                    { label: 'PSALM 119', book: p119Book, code: '', fallbackTooltip: 'Psalms 119 - 1 Chapter' },
-                                    { label: 'PSALM OF DAVID', book: p75Book, code: '', fallbackTooltip: 'Psalms of David - 75 Chapters' }
+                                    { label: 'PRO', book: proBook, code: 'PRO', fallbackTooltip: 'PROVERBS 31CHP  915VRS\nWISDOM BOOK\nART 1Hr 27Min' },
+                                    { label: 'PSA', book: psaBook, code: 'PSA', fallbackTooltip: 'PSALMS 150CHP  2461VRS\nPOETICAL BOOK\nART 4Hr 19Min' },
+                                    { label: 'PSALM 119', book: p119Book, code: '', fallbackTooltip: 'PSALMS 119 1CHP  176VRS\nPOETICAL BOOK\nART 12Min' },
+                                    { label: 'PSALM OF DAVID', book: p75Book, code: '', fallbackTooltip: 'PSALMS OF DAVID 75CHP  0VRS\nPOETICAL BOOK\nART 0Min' }
                                 ];
 
                                 return freqItems.map(item => {
@@ -2951,7 +2950,6 @@ const ReadingPlan = () => {
                                             key={item.label}
                                             onClick={() => item.book && toggleAssignedBook(item.book.id, activeSegment)}
                                             data-pr-tooltip={tipText}
-                                            title={tipText}
                                             className={`book-tooltip-item relative border rounded-[5px] flex items-center justify-center py-3 px-2 text-center text-xs sm:text-sm font-bold font-serif tracking-wider cursor-pointer shadow-md transition-all ${
                                                 isSelectedInActive
                                                     ? 'bg-[#007020] text-white border-[#005015] shadow-inner'

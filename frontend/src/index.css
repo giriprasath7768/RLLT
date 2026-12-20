@@ -57,6 +57,16 @@ body:not(.pdf-is-generating) .printable-chart-area tbody textarea {
   }
 }
 
+/* Multiline 3-line Book Hover Tooltips */
+.custom-book-tooltip .p-tooltip-text,
+.book-multiline-tooltip .p-tooltip-text {
+  white-space: pre-line !important;
+  text-align: left !important;
+  line-height: 1.45 !important;
+  max-width: 340px !important;
+  font-weight: 700 !important;
+}
+
 /* Custom Scrollbar for Playlist */
 .playlist-scroll::-webkit-scrollbar { width: 6px; }
 .playlist-scroll::-webkit-scrollbar-track { background: rgba(0, 0, 0, 0.2); border-radius: 4px; }

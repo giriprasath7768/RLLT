@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Tooltip } from 'primereact/tooltip';
+import InstantBookTooltip from '../../components/common/InstantBookTooltip';
 import axios from 'axios';
+import { formatBookHoverTooltip } from '../../utils/bookUtils';
 
 const parseTime = (t) => {
     if (!t) return 0;
@@ -536,17 +537,16 @@ const TtoMT357WhitePlayer = () => {
 
     const getBookTooltip = (code) => {
         if (code === 'psa119') {
-            return 'PSALM 119';
+            const p119 = booksDB.find(b => (b.name || '').includes('119') || (b.short_form || '').includes('119'));
+            return formatBookHoverTooltip(p119, chaptersDB, { name: 'PSALM 119', chapters: 1, verses: 176, category: 'POETICAL BOOK' });
         } else if (code === 'psa75') {
-            return 'PSALM of David - 75 Chapters';
+            const p75 = booksDB.find(b => (b.name || '').toUpperCase().includes('DAVID') || (b.name || '').includes('75'));
+            return formatBookHoverTooltip(p75, chaptersDB, { name: 'PSALM OF DAVID', chapters: 75, category: 'POETICAL BOOK' });
         }
 
         let matchedBook = booksDB.find(b => isBookMatch(code, b));
-
         if (!matchedBook) return '';
-        const chaps = chaptersDB.filter(c => c.book_id === matchedBook.id);
-        const bookName = matchedBook.name === 'JUDGUS' ? 'JUDGES' : matchedBook.name;
-        return `${bookName} - ${chaps.length} Chapters`;
+        return formatBookHoverTooltip(matchedBook, chaptersDB);
     };
 
     const activeRllt = React.useMemo(() => {
@@ -1319,7 +1319,7 @@ const TtoMT357WhitePlayer = () => {
 
                         {/* Combined Bible Books */}
                         <div className="mx-[0] mb-[10px] relative">
-                            <Tooltip target=".book-tooltip" position="top" className="custom-book-tooltip" showDelay={0} hideDelay={0} />
+                            <InstantBookTooltip targetSelector=".book-tooltip" />
                             <div className="drop-shadow-[0_8px_16px_rgba(0,0,0,0.8)] bg-[url('/bookbg.png')] bg-[length:100%_100%] bg-center bg-no-repeat relative">
 
                                 <div className="w-full relative z-10 flex flex-col gap-[12px] pt-[56px] pb-[32px] px-[16px]">

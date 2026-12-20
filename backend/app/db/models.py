@@ -253,6 +253,7 @@ class Book(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name = Column(String, unique=True, nullable=False)
     short_form = Column(String, nullable=True)
+    category = Column(String, nullable=True)
     author = Column(String, default="Unknown")
     total_chapters = Column(Integer, default=0)
     total_verses = Column(Integer, default=0)
@@ -482,6 +483,36 @@ class TTOMAssignment(Base):
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
     user = relationship("TTOMUser", backref="assignments")
+
+class SHEMAUser(Base):
+    __tablename__ = "shema_users"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name = Column(String, nullable=False)
+    mobile_number = Column(String, unique=True, index=True, nullable=False)
+    email = Column(String, unique=True, index=True, nullable=False)
+    address = Column(String, nullable=True)
+    password_hash = Column(String, nullable=False)
+    plain_password = Column(String(32), nullable=True)
+    is_active = Column(Boolean, default=True)
+    location_id = Column(UUID(as_uuid=True), ForeignKey("locations.id"), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    location = relationship("Location")
+
+class SHEMAAssignment(Base):
+    __tablename__ = "shema_assignments"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("shema_users.id"), nullable=False)
+    chart_id = Column(String, nullable=True)
+    chart_type = Column(String, nullable=False)
+    start_date = Column(DateTime(timezone=True), nullable=False)
+    end_date = Column(DateTime(timezone=True), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+
+    user = relationship("SHEMAUser", backref="assignments")
 
 class SevenTNTChartMapping(Base):
     __tablename__ = "seven_tnt_chart_mappings"

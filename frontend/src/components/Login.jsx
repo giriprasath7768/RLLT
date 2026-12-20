@@ -48,6 +48,7 @@ const Login = () => {
             else if (role === 'admin') navigate('/dashboard/admin');
             else if (role === 'leader') navigate('/dashboard/leader');
             else if (role === 'student') navigate('/dashboard/student');
+            else if (role === 'shema_user') navigate('/dashboard/shema');
             else navigate('/dashboard');
 
         } catch (err) {

@@ -212,6 +212,7 @@ const AdminSidebar = ({ visible, onHide }) => {
             icon: 'pi pi-volume-up',
             items: [
                 ...(userRole === 'super_admin' || userRole === 'admin' ? [{ label: 'T-Tom-T Registered Users', icon: 'pi pi-user-plus', to: '/admin/ttom-users' }] : []),
+                ...(userRole === 'super_admin' || userRole === 'admin' ? [{ label: 'SHEMA Registration', icon: 'pi pi-user-plus', to: '/admin/shema-registration' }] : []),
                 ...(userRole === 'super_admin' || userRole === 'admin' || userRole === 'leader' ? [{ label: '7 TNT Players', icon: 'pi pi-play', to: '/admin/7tnt-players' }] : []),
                 ...(userRole === 'super_admin' || userRole === 'admin' || userRole === 'leader' ? [{ label: 'Players', icon: 'pi pi-play', to: '/admin/players' }] : []),
                 ...(userRole === 'super_admin' || userRole === 'admin' || userRole === 'leader' ? [{ label: 'TtoMT 357 Player', icon: 'pi pi-play', to: '/admin/ttomt-357-player' }] : []),

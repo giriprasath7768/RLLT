@@ -9,7 +9,6 @@ import { Dialog } from 'primereact/dialog';
 import { Paginator } from 'primereact/paginator';
 import { IconField } from 'primereact/iconfield';
 import { InputIcon } from 'primereact/inputicon';
-import * as xlsx from 'xlsx';
 
 const languageOptions = [
     { label: 'English', value: 'English' },
@@ -25,6 +24,7 @@ const CreateContent = () => {
     const audioUploadRef = useRef(null);
     const videoUploadRef = useRef(null);
     const pdfUploadRef = useRef(null);
+    const zipInputRef = useRef(null);
 
     const [books, setBooks] = useState([]);
     const [selectedBook, setSelectedBook] = useState(null);
@@ -64,10 +64,23 @@ const CreateContent = () => {
     const [loading, setLoading] = useState(false);
     const [contentDialog, setContentDialog] = useState(false);
 
+    // Bulk ZIP Upload state
+    const [bulkZipDialog, setBulkZipDialog] = useState(false);
+    const [selectedZipFile, setSelectedZipFile] = useState(null);
+    const [bulkZipLanguage, setBulkZipLanguage] = useState('English');
+    const [bulkZipMode, setBulkZipMode] = useState('merge');
+    const [bulkZipUploading, setBulkZipUploading] = useState(false);
+    const [bulkZipProgress, setBulkZipProgress] = useState(0);
+    const [bulkZipResult, setBulkZipResult] = useState(null);
+    const [isDraggingZip, setIsDraggingZip] = useState(false);
+
     // Pagination & Filtering
     const [searchQuery, setSearchQuery] = useState('');
+    const [viewMode, setViewMode] = useState('cards'); // 'cards' | 'table'
     const [first, setFirst] = useState(0);
-    const [rows, setRows] = useState(6); // 6 books per page
+    const [rows, setRows] = useState(6); // 6 books per page in card view
+    const [tableFirst, setTableFirst] = useState(0);
+    const [tableRows, setTableRows] = useState(15);
 
     useEffect(() => {
         fetchBooks();
@@ -206,6 +219,108 @@ const CreateContent = () => {
         setContentDialog(false);
     };
 
+    const openBulkZipDialog = () => {
+        setSelectedZipFile(null);
+        setBulkZipResult(null);
+        setBulkZipProgress(0);
+        setBulkZipUploading(false);
+        setIsDraggingZip(false);
+        if (zipInputRef.current) zipInputRef.current.value = '';
+        setBulkZipDialog(true);
+    };
+
+    const hideBulkZipDialog = () => {
+        if (bulkZipUploading) return;
+        setBulkZipDialog(false);
+    };
+
+    const formatFileSize = (bytes) => {
+        if (!bytes) return '0 B';
+        const mb = bytes / (1024 * 1024);
+        if (mb >= 1) return `${mb.toFixed(2)} MB`;
+        const kb = bytes / 1024;
+        return `${kb.toFixed(1)} KB`;
+    };
+
+    const validateAndSetZip = (file) => {
+        if (!file) return;
+        if (!file.name.toLowerCase().endsWith('.zip')) {
+            toast.current?.show({ severity: 'warn', summary: 'Invalid File', detail: 'Please select a .zip archive file.' });
+            return;
+        }
+        setSelectedZipFile(file);
+        setBulkZipResult(null);
+        setBulkZipProgress(0);
+    };
+
+    const handleZipFileSelect = (e) => {
+        const file = e.target.files?.[0];
+        validateAndSetZip(file);
+    };
+
+    const handleZipDrop = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsDraggingZip(false);
+        const file = e.dataTransfer.files?.[0];
+        validateAndSetZip(file);
+    };
+
+    const handleBulkZipUpload = async () => {
+        if (!selectedZipFile) {
+            toast.current?.show({ severity: 'warn', summary: 'No ZIP Selected', detail: 'Please choose a .zip file first.' });
+            return;
+        }
+        const formData = new FormData();
+        formData.append('zip_file', selectedZipFile);
+        formData.append('audio_language', bulkZipLanguage || 'English');
+        formData.append('upload_mode', bulkZipMode);
+
+        try {
+            setBulkZipUploading(true);
+            setBulkZipProgress(0);
+            setBulkZipResult(null);
+
+            const res = await axios.post(
+                'http://' + window.location.hostname + ':8000/api/contents/bulk-zip',
+                formData,
+                {
+                    headers: { 'Content-Type': 'multipart/form-data' },
+                    withCredentials: true,
+                    onUploadProgress: (progressEvent) => {
+                        if (progressEvent.total) {
+                            const pct = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+                            setBulkZipProgress(pct);
+                        }
+                    }
+                }
+            );
+
+            setBulkZipResult(res.data);
+            const processedCount = res.data?.processed_files || 0;
+            const skippedCount = res.data?.skipped_files || 0;
+            toast.current?.show({
+                severity: processedCount > 0 ? 'success' : 'warn',
+                summary: 'Bulk ZIP Complete',
+                detail: `Processed ${processedCount} file(s) across ${res.data?.chapters_affected || 0} chapter(s)${skippedCount ? ` (${skippedCount} skipped)` : ''}.`,
+                life: 5000
+            });
+
+            await Promise.all([fetchContents(), fetchBooks()]);
+            setFirst(0);
+            setTableFirst(0);
+        } catch (error) {
+            toast.current?.show({
+                severity: 'error',
+                summary: 'Bulk Upload Failed',
+                detail: error.response?.data?.detail || 'Failed to extract and save ZIP contents.',
+                life: 5000
+            });
+        } finally {
+            setBulkZipUploading(false);
+        }
+    };
+
     const onSave = async () => {
         if (!selectedBook || !selectedChapter) {
             toast.current?.show({ severity: 'warn', summary: 'Validation Error', detail: 'Please select a Book and Chapter.' });
@@ -266,66 +381,6 @@ const CreateContent = () => {
         }
     };
 
-    const importExcel = (e) => {
-        const file = e.files[0];
-        const reader = new FileReader();
-        reader.onload = async (evt) => {
-            try {
-                setLoading(true);
-                const bstr = evt.target.result;
-                const wb = xlsx.read(bstr, { type: 'binary' });
-                const wsname = wb.SheetNames[0];
-                const ws = wb.Sheets[wsname];
-                const data = xlsx.utils.sheet_to_json(ws);
-
-                const items = data.map(row => {
-                    const rawLink = row['Ref_Link'];
-                    let parsedLink = null;
-                    if (rawLink) {
-                        parsedLink = JSON.stringify([rawLink]);
-                    }
-
-                    let parsedVideoUrl = null;
-                    const rawVideo = row['Video_URL/Path'];
-                    if (rawVideo) {
-                        parsedVideoUrl = JSON.stringify([rawVideo]);
-                    }
-
-                    let parsedAudioUrl = null;
-                    const rawAudio = row['Audio_URL/Path'];
-                    const rawAudioLang = row['Audio Language'] || row['Audio_Language'] || '';
-                    if (rawAudio) {
-                        parsedAudioUrl = JSON.stringify([{ url: rawAudio, language: rawAudioLang }]);
-                    }
-
-                    return {
-                        book_name: row['Book Name'] || row['Book_Name'] || '',
-                        chapter_number: parseInt(row['Chapter Number'] || row['Chapter_Number']) || 0,
-                        audio_url: parsedAudioUrl,
-                        audio_language: rawAudioLang,
-                        video_url: parsedVideoUrl,
-                        ref_link: parsedLink
-                    };
-                }).filter(i => i.book_name && i.chapter_number);
-
-                if (items.length === 0) {
-                    toast.current?.show({ severity: 'warn', summary: 'Warning', detail: 'No valid rows found in Excel' });
-                    setLoading(false);
-                    return;
-                }
-
-                const res = await axios.post('http://' + window.location.hostname + ':8000/api/contents/bulk', { items }, { withCredentials: true });
-                toast.current?.show({ severity: 'success', summary: 'Import Success', detail: `Imported ${res.data.processed} records.` });
-                fetchContents();
-            } catch (error) {
-                toast.current?.show({ severity: 'error', summary: 'Error', detail: 'Failed to process bulk upload.' });
-            } finally {
-                setLoading(false);
-            }
-        };
-        reader.readAsBinaryString(file);
-    };
-
     const handleDelete = async (id) => {
         try {
             await axios.delete(`http://${window.location.hostname}:8000/api/contents/${id}`, { withCredentials: true });
@@ -336,15 +391,27 @@ const CreateContent = () => {
         }
     };
 
-    const downloadExcelFormat = () => {
-        const wsData = [
-            ["Book Name", "Chapter Number", "Audio_URL/Path", "Audio Language", "Video_URL/Path", "Ref_Link"],
-            ["GENESIS", 1, "https://example.com/audio.mp3", "English", "https://example.com/video.mp4", "https://example.com/ref.pdf"]
-        ];
-        const ws = xlsx.utils.aoa_to_sheet(wsData);
-        const wb = xlsx.utils.book_new();
-        xlsx.utils.book_append_sheet(wb, ws, "Template");
-        xlsx.writeFile(wb, "Library_Import_Template.xlsx");
+    const parseAudioList = (chapter) => {
+        if (!chapter.audio_url) return [];
+        try {
+            const parsed = JSON.parse(chapter.audio_url);
+            if (Array.isArray(parsed)) return parsed.filter(Boolean);
+            return [{ url: chapter.audio_url, language: chapter.audio_language }];
+        } catch (e) {
+            return [{ url: chapter.audio_url, language: chapter.audio_language }];
+        }
+    };
+
+    const parseUrlList = (raw) => {
+        if (!raw) return [];
+        try {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) return parsed.filter(Boolean);
+            if (typeof parsed === 'string') return [parsed];
+            return [];
+        } catch (e) {
+            return [raw];
+        }
     };
 
     const groupedContents = contents.reduce((acc, curr) => {
@@ -355,15 +422,38 @@ const CreateContent = () => {
         return acc;
     }, {});
 
-    const filteredBooks = Object.keys(groupedContents).filter(bookName =>
-        bookName.toLowerCase().includes(searchQuery.toLowerCase())
-    );
+    const normalizedSearch = searchQuery.trim().toLowerCase();
+
+    const filteredBooks = Object.keys(groupedContents).filter(bookName => {
+        if (!normalizedSearch) return true;
+        const shortForm = (groupedContents[bookName][0]?.book_short_form || '').toLowerCase();
+        return bookName.toLowerCase().includes(normalizedSearch) || shortForm.includes(normalizedSearch);
+    });
+
+    const filteredRows = contents.filter(row => {
+        if (!normalizedSearch) return true;
+        const bName = (row.book_name || '').toLowerCase();
+        const bShort = (row.book_short_form || '').toLowerCase();
+        const chapStr = String(row.chapter_number || '');
+        return (
+            bName.includes(normalizedSearch) ||
+            bShort.includes(normalizedSearch) ||
+            `chapter ${chapStr}`.includes(normalizedSearch) ||
+            chapStr === normalizedSearch
+        );
+    });
 
     const paginatedBooks = filteredBooks.slice(first, first + rows);
+    const paginatedTableRows = filteredRows.slice(tableFirst, tableFirst + tableRows);
 
     const onPageChange = (event) => {
         setFirst(event.first);
         setRows(event.rows);
+    };
+
+    const onTablePageChange = (event) => {
+        setTableFirst(event.first);
+        setTableRows(event.rows);
     };
 
     const isSaveDisabled = loading;
@@ -374,36 +464,180 @@ const CreateContent = () => {
             <div className="mb-6 flex flex-col md:flex-row justify-between items-center bg-white border border-gray-200 shadow-sm rounded-xl p-5 gap-4">
                 <div>
                     <h1 className="text-2xl font-bold text-gray-800 border-none m-0">Library Operations</h1>
-                    <p className="text-gray-500 mt-1 mb-0 text-sm">Manage Audio, Video, and Reference Links for Books and Chapters.</p>
+                    <p className="text-gray-500 mt-1 mb-0 text-sm">Manage Audio, Video, PDFs, and Reference Links for Books and Chapters.</p>
                 </div>
 
-                <div className="flex flex-wrap justify-end gap-3">
-                    <Button
-                        label="Download Format"
-                        icon="pi pi-download"
-                        severity="secondary"
-                        outlined
-                        onClick={downloadExcelFormat}
-                        className="h-[40px] text-xs px-3"
-                        title="Download Excel Import Template"
-                    />
-                    <div className="flex bg-white shadow-sm rounded-md border border-gray-200 p-0.5 relative" style={{ width: '130px', height: '40px' }}>
-                        <FileUpload mode="basic" accept=".xlsx" maxFileSize={10000000} chooseLabel="Import Excel"
-                            onSelect={importExcel} auto className="p-button-outlined p-button-secondary border-none w-full h-full text-xs" />
+                <div className="flex flex-wrap justify-end items-center gap-3">
+                    <IconField iconPosition="left">
+                        <InputIcon className="pi pi-search" />
+                        <InputText
+                            value={searchQuery}
+                            onChange={(e) => {
+                                setSearchQuery(e.target.value);
+                                setFirst(0);
+                                setTableFirst(0);
+                            }}
+                            placeholder="Search book or short form..."
+                            className="h-[40px] text-sm w-56"
+                        />
+                    </IconField>
+                    <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5 h-[40px]">
+                        <button
+                            type="button"
+                            onClick={() => setViewMode('cards')}
+                            className={`px-3 text-xs font-semibold rounded-md flex items-center gap-1.5 transition-colors cursor-pointer border-0 ${
+                                viewMode === 'cards' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-transparent text-gray-600 hover:text-gray-900'
+                            }`}
+                            title="Card View"
+                        >
+                            <i className="pi pi-th-large text-xs"></i> Cards
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setViewMode('table')}
+                            className={`px-3 text-xs font-semibold rounded-md flex items-center gap-1.5 transition-colors cursor-pointer border-0 ${
+                                viewMode === 'table' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-transparent text-gray-600 hover:text-gray-900'
+                            }`}
+                            title="Table View"
+                        >
+                            <i className="pi pi-table text-xs"></i> Table
+                        </button>
                     </div>
+                    <Button
+                        label="Bulk ZIP Upload"
+                        icon="pi pi-cloud-upload"
+                        onClick={openBulkZipDialog}
+                        className="h-[40px] bg-indigo-600 hover:bg-indigo-700 border-indigo-600 text-white text-xs sm:text-sm px-3.5"
+                        title="Upload a ZIP containing audios, videos, and PDFs named BookShortForm_Chapter"
+                    />
                     <Button label="Add Content" icon="pi pi-plus" severity="success" onClick={openNew} className="h-[40px]" />
                 </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+            {viewMode === 'table' && filteredRows.length > 0 && (
+                <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden mb-6">
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-sm text-left border-collapse">
+                            <thead className="bg-gradient-to-r from-blue-900 to-indigo-900 text-white text-xs uppercase tracking-wider">
+                                <tr>
+                                    <th className="px-4 py-3.5 font-semibold">Book Name</th>
+                                    <th className="px-4 py-3.5 font-semibold">Chapter</th>
+                                    <th className="px-4 py-3.5 font-semibold">Audio</th>
+                                    <th className="px-4 py-3.5 font-semibold">Videos</th>
+                                    <th className="px-4 py-3.5 font-semibold">PDF Documents</th>
+                                    <th className="px-4 py-3.5 font-semibold text-right">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100">
+                                {paginatedTableRows.map((chapter) => {
+                                    const audios = parseAudioList(chapter);
+                                    const videos = parseUrlList(chapter.video_url);
+                                    const pdfs = parseUrlList(chapter.pdf_url);
+                                    return (
+                                        <tr key={chapter.id} className="hover:bg-blue-50/40 transition-colors">
+                                            <td className="px-4 py-3 font-bold text-gray-800 whitespace-nowrap">
+                                                <div className="flex items-center gap-2">
+                                                    <span>{chapter.book_name}</span>
+                                                    {chapter.book_short_form && (
+                                                        <span className="bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                                                            {chapter.book_short_form}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </td>
+                                            <td className="px-4 py-3 whitespace-nowrap">
+                                                <span className="inline-flex items-center gap-1.5 font-semibold text-gray-700">
+                                                    <span className="bg-blue-100 text-blue-700 w-7 h-7 rounded-full inline-flex items-center justify-center text-xs font-bold">
+                                                        {chapter.chapter_number}
+                                                    </span>
+                                                    Chapter {chapter.chapter_number}
+                                                </span>
+                                            </td>
+                                            <td className="px-4 py-3">
+                                                {audios.length === 0 ? (
+                                                    <span className="text-gray-400 text-xs">Not uploaded</span>
+                                                ) : (
+                                                    <div className="flex flex-col gap-1">
+                                                        {audios.map((a, i) => (
+                                                            <div key={i} className="flex items-center gap-1.5">
+                                                                <a href={`http://${window.location.hostname}:8000${a.url}`} target="_blank" rel="noreferrer" className="text-blue-600 hover:text-blue-800 text-xs font-medium flex items-center gap-1">
+                                                                    <i className="pi pi-play-circle"></i> Audio {i + 1}
+                                                                </a>
+                                                                {a.language && (
+                                                                    <span className="bg-indigo-100 text-indigo-700 text-[10px] px-1.5 py-0.5 rounded-full font-medium">
+                                                                        {a.language}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </td>
+                                            <td className="px-4 py-3">
+                                                {videos.length === 0 ? (
+                                                    <span className="text-gray-400 text-xs">Not uploaded</span>
+                                                ) : (
+                                                    <div className="flex flex-wrap gap-1.5">
+                                                        {videos.map((v, i) => (
+                                                            <a key={i} href={`http://${window.location.hostname}:8000${v}`} target="_blank" rel="noreferrer" className="bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-medium px-2 py-0.5 rounded border border-blue-100 flex items-center gap-1">
+                                                                <i className="pi pi-play" style={{ fontSize: '9px' }}></i> Video {i + 1}
+                                                            </a>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </td>
+                                            <td className="px-4 py-3">
+                                                {pdfs.length === 0 ? (
+                                                    <span className="text-gray-400 text-xs">Not uploaded</span>
+                                                ) : (
+                                                    <div className="flex flex-col gap-1">
+                                                        {pdfs.map((p, i) => (
+                                                            <a key={i} href={`http://${window.location.hostname}:8000${p}`} target="_blank" rel="noreferrer" className="text-red-600 hover:text-red-800 text-xs font-medium flex items-center gap-1">
+                                                                <i className="pi pi-file-pdf"></i> PDF {i + 1}
+                                                            </a>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </td>
+                                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                                                <Button icon="pi pi-pencil" rounded text severity="info" aria-label="Edit" onClick={() => editContent(chapter)}
+                                                    className="w-8 h-8 p-0 bg-blue-50 hover:bg-blue-100 mr-1" title="Edit Content" />
+                                                <Button icon="pi pi-trash" rounded text severity="danger" aria-label="Delete" onClick={() => handleDelete(chapter.id)}
+                                                    className="w-8 h-8 p-0 bg-red-50 hover:bg-red-100" title="Delete Content Mapping" />
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                    <div className="border-t border-gray-100 p-2 flex justify-center">
+                        <Paginator
+                            first={tableFirst}
+                            rows={tableRows}
+                            totalRecords={filteredRows.length}
+                            rowsPerPageOptions={[15, 30, 50, 100]}
+                            onPageChange={onTablePageChange}
+                            className="bg-transparent border-none"
+                        />
+                    </div>
+                </div>
+            )}
+
+            <div className={viewMode === 'cards' ? 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6' : 'hidden'}>
                 {paginatedBooks.map(bookName => (
                     <div key={bookName} className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden hover:shadow-md transition-shadow flex flex-col h-[500px]">
                         <div className="bg-gradient-to-r from-blue-900 to-indigo-900 p-5 text-white flex justify-between items-center shrink-0">
                             <h3 className="m-0 text-xl font-bold truncate flex items-center gap-2">
                                 <i className="pi pi-book text-xl"></i>
                                 {bookName}
+                                {groupedContents[bookName][0]?.book_short_form && (
+                                    <span className="bg-white/15 text-white/90 text-xs font-semibold px-2 py-0.5 rounded-md">
+                                        {groupedContents[bookName][0].book_short_form}
+                                    </span>
+                                )}
                             </h3>
-                            <span className="bg-white/20 text-white text-xs font-semibold px-2 py-1 rounded-full">
+                            <span className="bg-white/20 text-white text-xs font-semibold px-2 py-1 rounded-full shrink-0">
                                 {groupedContents[bookName].length} Chapters
                             </span>
                         </div>
@@ -411,11 +645,21 @@ const CreateContent = () => {
                             {groupedContents[bookName].map((chapter) => (
                                 <div key={chapter.id} className="bg-white border border-gray-100 rounded-xl p-4 mb-3 last:mb-0 shadow-sm relative group">
                                     <div className="flex justify-between items-center mb-3">
-                                        <div className="flex items-center gap-2">
-                                            <div className="bg-blue-100 text-blue-700 w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <div className="bg-blue-100 text-blue-700 w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm shrink-0">
                                                 {chapter.chapter_number}
                                             </div>
                                             <span className="font-bold text-gray-800">Chapter {chapter.chapter_number}</span>
+                                            {Number(chapter.verse_count) > 0 && (
+                                                <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold px-2 py-0.5 rounded-full">
+                                                    {chapter.verse_count} v
+                                                </span>
+                                            )}
+                                            {Number(chapter.art) > 0 && (
+                                                <span className="bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-semibold px-2 py-0.5 rounded-full">
+                                                    ART {chapter.art}m
+                                                </span>
+                                            )}
                                         </div>
                                         <div className="flex gap-2">
                                             <Button icon="pi pi-pencil" rounded text severity="info" aria-label="Edit" onClick={() => editContent(chapter)}
@@ -554,19 +798,25 @@ const CreateContent = () => {
                         </div>
                     </div>
                 ))}
-
-                {Object.keys(groupedContents).length === 0 && (
-                    <div className="col-span-1 md:col-span-2 xl:col-span-3 flex flex-col items-center justify-center p-12 bg-white rounded-2xl border border-dashed border-gray-300">
-                        <div className="w-16 h-16 bg-gray-50 rounded-full flex items-center justify-center mb-4">
-                            <i className="pi pi-inbox text-2xl text-gray-400"></i>
-                        </div>
-                        <h3 className="text-lg font-semibold text-gray-700 mb-1">No Library Content Found</h3>
-                        <p className="text-gray-500 text-center max-w-md">Get started by importing an Excel sheet or adding content manually through the Add Content button.</p>
-                    </div>
-                )}
             </div>
 
-            {filteredBooks.length > 0 && (
+            {filteredRows.length === 0 && (
+                <div className="flex flex-col items-center justify-center p-12 bg-white rounded-2xl border border-dashed border-gray-300">
+                    <div className="w-16 h-16 bg-gray-50 rounded-full flex items-center justify-center mb-4">
+                        <i className="pi pi-inbox text-2xl text-gray-400"></i>
+                    </div>
+                    <h3 className="text-lg font-semibold text-gray-700 mb-1">
+                        {contents.length === 0 ? 'No Library Content Found' : 'No Matching Books Found'}
+                    </h3>
+                    <p className="text-gray-500 text-center max-w-md">
+                        {contents.length === 0
+                            ? 'Get started by uploading a Bulk ZIP archive or adding content manually through the Add Content button.'
+                            : 'Try searching by a different book name or short form.'}
+                    </p>
+                </div>
+            )}
+
+            {viewMode === 'cards' && filteredBooks.length > 0 && (
                 <div className="mt-6 flex justify-center bg-white rounded-xl shadow-sm border border-gray-200 p-2">
                     <Paginator
                         first={first}
@@ -581,7 +831,7 @@ const CreateContent = () => {
 
             
                     {/* Mobile Paginator */}
-                    {filteredBooks.length > 0 && (
+                    {viewMode === 'cards' && filteredBooks.length > 0 && (
                         <div className="bg-white border border-gray-200 shadow-sm rounded-xl p-2 mt-4 block md:hidden">
                             <Paginator 
                                 first={first} 
@@ -770,6 +1020,269 @@ const CreateContent = () => {
                         <div className="flex justify-end gap-3 mt-2 pt-4 border-t border-gray-100">
                             <Button label="Cancel" onClick={hideDialog} className="bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 w-auto px-6 h-10 shadow-sm transition-colors" />
                             <Button label="Save Content" severity="success" onClick={onSave} disabled={isSaveDisabled} loading={loading} className="bg-indigo-600 text-white hover:bg-indigo-700 border border-indigo-600 w-auto px-6 h-10 shadow-sm transition-colors" />
+                        </div>
+                    </div>
+                </div>
+            </Dialog>
+
+            {/* Bulk ZIP Upload Dialog */}
+            <Dialog
+                visible={bulkZipDialog}
+                breakpoints={{ '960px': '80vw', '641px': '95vw' }}
+                modal
+                className="p-fluid custom-admin-dialog max-w-3xl w-full"
+                onHide={hideBulkZipDialog}
+                showHeader={false}
+                contentClassName="rounded-3xl overflow-hidden bg-[#060238] p-0"
+            >
+                <div className="p-4 sm:p-6">
+                    <div className="bg-white rounded-2xl shadow-[0_4px_20px_-4px_rgba(0,0,0,0.1)] border border-gray-200 p-6 sm:p-7">
+                        <div className="flex justify-between items-center mb-5 border-b border-gray-100 pb-4">
+                            <div className="flex items-center gap-2.5">
+                                <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                                    <i className="pi pi-cloud-upload text-lg"></i>
+                                </div>
+                                <div>
+                                    <h2 className="text-xl font-bold text-gray-800 m-0">Bulk ZIP Content Upload</h2>
+                                    <p className="text-xs text-gray-500 m-0">Upload audios, videos, and PDFs for multiple chapters at once.</p>
+                                </div>
+                            </div>
+                            <Button
+                                icon="pi pi-times"
+                                rounded
+                                text
+                                severity="secondary"
+                                aria-label="Close"
+                                onClick={hideBulkZipDialog}
+                                disabled={bulkZipUploading}
+                                className="w-8 h-8 p-0"
+                            />
+                        </div>
+
+                        {/* Naming Convention Guide */}
+                        <div className="bg-indigo-50/70 border border-indigo-100 rounded-xl p-4 mb-5">
+                            <div className="flex items-center gap-2 text-indigo-900 font-bold text-xs uppercase tracking-wider mb-1.5">
+                                <i className="pi pi-info-circle text-indigo-600"></i>
+                                File Naming Format Inside ZIP
+                            </div>
+                            <div className="text-sm text-gray-700 mb-2">
+                                Name each audio, video, or PDF file as:{' '}
+                                <code className="bg-white text-indigo-700 font-bold px-2 py-0.5 rounded border border-indigo-200">
+                                    book_short_form_chapter.&lt;ext&gt;
+                                </code>
+                            </div>
+                            <div className="flex flex-wrap gap-2 text-xs">
+                                <span className="bg-white text-gray-700 px-2.5 py-1 rounded-md border border-indigo-100 font-mono">GEN_5.mp3</span>
+                                <span className="bg-white text-gray-700 px-2.5 py-1 rounded-md border border-indigo-100 font-mono">GEN_5.pdf</span>
+                                <span className="bg-white text-gray-700 px-2.5 py-1 rounded-md border border-indigo-100 font-mono">GEN_5.mp4</span>
+                                <span className="bg-white text-gray-600 px-2.5 py-1 rounded-md border border-indigo-100 font-mono">1SA_12.mp3</span>
+                                <span className="bg-white text-gray-600 px-2.5 py-1 rounded-md border border-indigo-100 font-mono">GEN_5_Tamil.mp3</span>
+                            </div>
+                            <p className="text-[11px] text-gray-500 mt-2 mb-0">
+                                Supported: Audio (.mp3, .wav, .m4a, .ogg, .aac, .flac), Video (.mp4, .mov, .webm, .mkv), PDF (.pdf). Files inside subfolders are extracted automatically and mapped to the matching Book &amp; Chapter.
+                            </p>
+                        </div>
+
+                        {/* Upload Options */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
+                            <div className="flex flex-col gap-1.5">
+                                <label className="font-semibold text-gray-700 text-sm">Default Audio Language</label>
+                                <Dropdown
+                                    value={bulkZipLanguage}
+                                    options={languageOptions}
+                                    onChange={(e) => setBulkZipLanguage(e.value)}
+                                    placeholder="Select Language"
+                                    className="w-full"
+                                    editable
+                                    disabled={bulkZipUploading}
+                                />
+                            </div>
+                            <div className="flex flex-col gap-1.5">
+                                <label className="font-semibold text-gray-700 text-sm">Existing Chapter Media</label>
+                                <Dropdown
+                                    value={bulkZipMode}
+                                    options={[
+                                        { label: 'Merge / Append to existing media', value: 'merge' },
+                                        { label: 'Replace matching media type', value: 'replace' }
+                                    ]}
+                                    onChange={(e) => setBulkZipMode(e.value)}
+                                    className="w-full"
+                                    disabled={bulkZipUploading}
+                                />
+                            </div>
+                        </div>
+
+                        {/* ZIP Dropzone */}
+                        <input
+                            ref={zipInputRef}
+                            type="file"
+                            accept=".zip,application/zip,application/x-zip-compressed"
+                            onChange={handleZipFileSelect}
+                            className="hidden"
+                        />
+                        <div
+                            onClick={() => !bulkZipUploading && zipInputRef.current?.click()}
+                            onDragOver={(e) => { e.preventDefault(); if (!bulkZipUploading) setIsDraggingZip(true); }}
+                            onDragLeave={() => setIsDraggingZip(false)}
+                            onDrop={handleZipDrop}
+                            className={`border-2 border-dashed rounded-xl p-6 text-center transition-all cursor-pointer mb-5 ${
+                                isDraggingZip
+                                    ? 'border-indigo-500 bg-indigo-50'
+                                    : selectedZipFile
+                                        ? 'border-emerald-400 bg-emerald-50/40'
+                                        : 'border-gray-300 bg-gray-50/70 hover:border-indigo-400 hover:bg-indigo-50/30'
+                            } ${bulkZipUploading ? 'opacity-60 pointer-events-none' : ''}`}
+                        >
+                            {selectedZipFile ? (
+                                <div className="flex flex-col items-center gap-1.5">
+                                    <div className="w-11 h-11 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                                        <i className="pi pi-file-export text-xl"></i>
+                                    </div>
+                                    <span className="font-bold text-gray-800 text-sm break-all">{selectedZipFile.name}</span>
+                                    <span className="text-xs text-gray-500">{formatFileSize(selectedZipFile.size)} &middot; Click to change file</span>
+                                </div>
+                            ) : (
+                                <div className="flex flex-col items-center gap-1.5">
+                                    <div className="w-11 h-11 rounded-full bg-indigo-100 text-indigo-600 flex items-center justify-center">
+                                        <i className="pi pi-upload text-xl"></i>
+                                    </div>
+                                    <span className="font-semibold text-gray-700 text-sm">Drag &amp; drop a .zip file here, or click to browse</span>
+                                    <span className="text-xs text-gray-400">Can contain audios, videos, and PDFs together or separately</span>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Upload Progress */}
+                        {bulkZipUploading && (
+                            <div className="mb-5 bg-gray-50 border border-gray-200 rounded-xl p-4">
+                                <div className="flex justify-between items-center text-xs font-semibold text-gray-700 mb-2">
+                                    <span>
+                                        {bulkZipProgress < 100
+                                            ? 'Uploading ZIP archive...'
+                                            : 'Extracting files & updating chapters...'}
+                                    </span>
+                                    <span className="text-indigo-700">{bulkZipProgress}%</span>
+                                </div>
+                                <div className="w-full bg-gray-200 rounded-full h-2.5 overflow-hidden">
+                                    <div
+                                        className={`h-full rounded-full transition-all duration-300 ${
+                                            bulkZipProgress >= 100 ? 'bg-indigo-600 animate-pulse' : 'bg-indigo-600'
+                                        }`}
+                                        style={{ width: `${Math.max(bulkZipProgress, 5)}%` }}
+                                    />
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Upload Results Summary */}
+                        {bulkZipResult && (
+                            <div className="mb-5 space-y-4">
+                                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
+                                    <div className="bg-emerald-50 border border-emerald-100 rounded-lg p-2.5 text-center">
+                                        <div className="text-lg font-extrabold text-emerald-700">{bulkZipResult.processed_files || 0}</div>
+                                        <div className="text-[10px] font-semibold uppercase text-emerald-600">Processed</div>
+                                    </div>
+                                    <div className="bg-blue-50 border border-blue-100 rounded-lg p-2.5 text-center">
+                                        <div className="text-lg font-extrabold text-blue-700">{bulkZipResult.counts?.audio || 0}</div>
+                                        <div className="text-[10px] font-semibold uppercase text-blue-600">Audio</div>
+                                    </div>
+                                    <div className="bg-purple-50 border border-purple-100 rounded-lg p-2.5 text-center">
+                                        <div className="text-lg font-extrabold text-purple-700">{bulkZipResult.counts?.video || 0}</div>
+                                        <div className="text-[10px] font-semibold uppercase text-purple-600">Video</div>
+                                    </div>
+                                    <div className="bg-red-50 border border-red-100 rounded-lg p-2.5 text-center">
+                                        <div className="text-lg font-extrabold text-red-700">{bulkZipResult.counts?.pdf || 0}</div>
+                                        <div className="text-[10px] font-semibold uppercase text-red-600">PDF</div>
+                                    </div>
+                                    <div className="bg-indigo-50 border border-indigo-100 rounded-lg p-2.5 text-center">
+                                        <div className="text-lg font-extrabold text-indigo-700">{bulkZipResult.chapters_affected || 0}</div>
+                                        <div className="text-[10px] font-semibold uppercase text-indigo-600">Chapters</div>
+                                    </div>
+                                    <div className="bg-amber-50 border border-amber-100 rounded-lg p-2.5 text-center">
+                                        <div className="text-lg font-extrabold text-amber-700">{bulkZipResult.skipped_files || 0}</div>
+                                        <div className="text-[10px] font-semibold uppercase text-amber-600">Skipped</div>
+                                    </div>
+                                </div>
+
+                                {bulkZipResult.items?.length > 0 && (
+                                    <div className="border border-gray-200 rounded-xl overflow-hidden">
+                                        <div className="bg-gray-50 px-3 py-2 text-xs font-bold text-gray-700 border-b border-gray-200">
+                                            Imported Files ({bulkZipResult.items.length})
+                                        </div>
+                                        <div className="max-h-44 overflow-y-auto">
+                                            <table className="w-full text-xs text-left border-collapse">
+                                                <thead className="bg-gray-50/70 text-gray-500 sticky top-0">
+                                                    <tr>
+                                                        <th className="px-3 py-1.5 font-semibold">File</th>
+                                                        <th className="px-2 py-1.5 font-semibold">Book</th>
+                                                        <th className="px-2 py-1.5 font-semibold">Chapter</th>
+                                                        <th className="px-2 py-1.5 font-semibold">Language</th>
+                                                        <th className="px-2 py-1.5 font-semibold">Type</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-gray-100">
+                                                    {bulkZipResult.items.map((item, idx) => (
+                                                        <tr key={idx} className="hover:bg-gray-50">
+                                                            <td className="px-3 py-1.5 font-mono text-gray-800">{item.file}</td>
+                                                            <td className="px-2 py-1.5 font-medium text-gray-700">{item.book_name}</td>
+                                                            <td className="px-2 py-1.5 text-gray-700">{item.chapter_number}</td>
+                                                            <td className="px-2 py-1.5 text-gray-600">{item.language || '-'}</td>
+                                                            <td className="px-2 py-1.5">
+                                                                <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                                                    item.media_type === 'audio'
+                                                                        ? 'bg-blue-100 text-blue-700'
+                                                                        : item.media_type === 'video'
+                                                                            ? 'bg-purple-100 text-purple-700'
+                                                                            : 'bg-red-100 text-red-700'
+                                                                }`}>
+                                                                    {item.media_type}
+                                                                </span>
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {bulkZipResult.skipped?.length > 0 && (
+                                    <div className="border border-amber-200 rounded-xl overflow-hidden">
+                                        <div className="bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800 border-b border-amber-200">
+                                            Skipped Files ({bulkZipResult.skipped.length})
+                                        </div>
+                                        <div className="max-h-32 overflow-y-auto">
+                                            <table className="w-full text-xs text-left border-collapse">
+                                                <tbody className="divide-y divide-amber-100">
+                                                    {bulkZipResult.skipped.map((sk, idx) => (
+                                                        <tr key={idx}>
+                                                            <td className="px-3 py-1.5 font-mono text-gray-800">{sk.file}</td>
+                                                            <td className="px-3 py-1.5 text-amber-800">{sk.reason}</td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        <div className="flex justify-end gap-3 pt-4 border-t border-gray-100">
+                            <Button
+                                label={bulkZipResult ? 'Close' : 'Cancel'}
+                                onClick={hideBulkZipDialog}
+                                disabled={bulkZipUploading}
+                                className="bg-white text-gray-700 hover:bg-gray-50 border border-gray-300 w-auto px-6 h-10 shadow-sm transition-colors"
+                            />
+                            <Button
+                                label={bulkZipUploading ? 'Uploading...' : 'Extract & Upload ZIP'}
+                                icon="pi pi-cloud-upload"
+                                onClick={handleBulkZipUpload}
+                                disabled={!selectedZipFile || bulkZipUploading}
+                                loading={bulkZipUploading}
+                                className="bg-indigo-600 text-white hover:bg-indigo-700 border border-indigo-600 w-auto px-6 h-10 shadow-sm transition-colors"
+                            />
                         </div>
                     </div>
                 </div>

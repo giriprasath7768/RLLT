@@ -133,3 +133,83 @@ export const countActualBooks = (inputStr) => {
     
     return '';
 };
+
+export const parseArtToMinutes = (raw) => {
+    if (raw === null || raw === undefined || raw === '') return 0;
+    if (typeof raw === 'number' && !isNaN(raw)) return raw;
+
+    const str = String(raw).trim();
+    if (!str) return 0;
+
+    // Match formats like "3 Hr 11 Min", "3Hr 11Min", "3h 11m", "3 hrs 11 mins", "3H.11M"
+    const hrMinMatch = str.match(/(\d+(?:\.\d+)?)\s*(?:hrs?|h)\b(?:\s*[:.\-]?\s*(\d+(?:\.\d+)?)\s*(?:mins?|m)?)?/i);
+    if (hrMinMatch) {
+        const hrs = parseFloat(hrMinMatch[1]) || 0;
+        const mins = parseFloat(hrMinMatch[2]) || 0;
+        return Math.round((hrs * 60 + mins) * 100) / 100;
+    }
+
+    // Match formats like "3:11" (H:MM)
+    const colonMatch = str.match(/^(\d+)\s*:\s*(\d+)$/);
+    if (colonMatch) {
+        return (parseInt(colonMatch[1], 10) || 0) * 60 + (parseInt(colonMatch[2], 10) || 0);
+    }
+
+    // Match formats like "55 Min", "55m", "55 mins"
+    const minOnlyMatch = str.match(/(\d+(?:\.\d+)?)\s*(?:mins?|m)\b/i);
+    if (minOnlyMatch) {
+        return parseFloat(minOnlyMatch[1]) || 0;
+    }
+
+    const num = parseFloat(str);
+    return isNaN(num) ? 0 : num;
+};
+
+export const formatArtHrMin = (totalMins) => {
+    const mins = Math.max(0, Math.round(Number(totalMins) || 0));
+    const hrs = Math.floor(mins / 60);
+    const rem = mins % 60;
+    if (hrs > 0 && rem > 0) return `${hrs}Hr ${rem}Min`;
+    if (hrs > 0) return `${hrs}Hr`;
+    return `${rem}Min`;
+};
+
+export const formatBookHoverTooltip = (book, chaptersDB = [], overrides = {}) => {
+    const rawName = (overrides.name || book?.name || '').trim();
+    if (!rawName) return '';
+    const bookName = rawName.toUpperCase() === 'JUDGUS' ? 'JUDGES' : rawName.toUpperCase();
+
+    const bChaps = book && Array.isArray(chaptersDB)
+        ? chaptersDB.filter(c => c.book_id === book.id)
+        : [];
+
+    const chpCount = Number(book?.total_chapters) || bChaps.length || Number(overrides.chapters) || 0;
+    const sumChVerses = bChaps.reduce((s, c) => s + (Number(c.verse_count) || 0), 0);
+    const vrsCount = Number(book?.total_verses) || sumChVerses || Number(overrides.verses) || 0;
+
+    const category = (book?.category || overrides.category || '').trim().toUpperCase();
+
+    const sumChArt = bChaps.reduce((s, c) => s + parseArtToMinutes(c.art), 0);
+    const bookArtRaw = parseArtToMinutes(book?.total_art);
+
+    let artMins = 0;
+    if (bookArtRaw > 0) {
+        if (sumChArt >= 30 && bookArtRaw < 10 && chpCount >= 10) {
+            // Handle legacy truncated Excel hours (e.g. "3 Hr 11 Min" parsed as 3)
+            artMins = sumChArt;
+        } else if (sumChArt === 0 && bookArtRaw < 10 && chpCount >= 18) {
+            artMins = bookArtRaw * 60;
+        } else {
+            artMins = bookArtRaw;
+        }
+    } else {
+        artMins = sumChArt || parseArtToMinutes(overrides.art) || 0;
+    }
+
+    const lines = [`${bookName} ${chpCount}CHP  ${vrsCount}VRS`];
+    if (category) {
+        lines.push(category);
+    }
+    lines.push(`ART ${formatArtHrMin(artMins)}`);
+    return lines.join('\n');
+};

@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from app.db.database import get_db
-from app.db.models import User, UserRole, SuperAdmin, Admin, Leader
+from app.db.models import User, UserRole, SuperAdmin, Admin, Leader, SHEMAUser
 from app.schemas.profile import ProfileUpdate, PasswordUpdate, ProfileResponse
 from app.api.auth import get_current_user
 from app.core.security import verify_password, get_password_hash
@@ -12,15 +12,28 @@ router = APIRouter()
 
 @router.get("/me", response_model=ProfileResponse)
 async def get_my_profile(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+    role_val = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
     profile_data = {
-        "email": current_user.email,
-        "role": current_user.role.value,
-        "name": current_user.name,
-        "address": current_user.address,
-        "mobile_number": current_user.mobile_number,
+        "email": current_user.email or "",
+        "role": role_val,
+        "name": getattr(current_user, "name", None),
+        "address": getattr(current_user, "address", None),
+        "mobile_number": getattr(current_user, "mobile_number", None),
         "profile_image_url": None,
-        "theme_config": current_user.theme_config
+        "theme_config": getattr(current_user, "theme_config", None)
     }
+
+    if role_val == "shema_user":
+        res = await db.execute(select(SHEMAUser).where(SHEMAUser.id == current_user.id))
+        su = res.scalar_one_or_none()
+        if su:
+            profile_data.update({
+                "email": su.email,
+                "name": su.name,
+                "address": su.address,
+                "mobile_number": su.mobile_number,
+            })
+        return ProfileResponse(**profile_data)
     
     if current_user.role == UserRole.super_admin:
         res = await db.execute(select(SuperAdmin).where(SuperAdmin.user_id == current_user.id))
@@ -57,6 +70,17 @@ async def get_my_profile(db: AsyncSession = Depends(get_db), current_user: User 
 
 @router.put("/me", response_model=ProfileResponse)
 async def update_my_profile(profile_in: ProfileUpdate, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+    role_val = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
+    if role_val == "shema_user":
+        res = await db.execute(select(SHEMAUser).where(SHEMAUser.id == current_user.id))
+        su = res.scalar_one_or_none()
+        if su:
+            if profile_in.name is not None: su.name = profile_in.name
+            if profile_in.address is not None: su.address = profile_in.address
+            if profile_in.mobile_number is not None: su.mobile_number = profile_in.mobile_number
+            await db.commit()
+        return await get_my_profile(db=db, current_user=current_user)
+
     if profile_in.theme_config is not None:
         current_user.theme_config = profile_in.theme_config
         db.add(current_user)
@@ -96,6 +120,17 @@ async def update_my_profile(profile_in: ProfileUpdate, db: AsyncSession = Depend
 
 @router.put("/password", response_model=dict)
 async def update_password(pw_in: PasswordUpdate, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+    role_val = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
+    if role_val == "shema_user":
+        res = await db.execute(select(SHEMAUser).where(SHEMAUser.id == current_user.id))
+        su = res.scalar_one_or_none()
+        if not su or not verify_password(pw_in.current_password, su.password_hash):
+            raise HTTPException(status_code=400, detail="Incorrect current password")
+        su.password_hash = get_password_hash(pw_in.new_password)
+        su.plain_password = pw_in.new_password
+        await db.commit()
+        return {"message": "Password updated successfully"}
+
     if not verify_password(pw_in.current_password, current_user.hashed_password):
         raise HTTPException(status_code=400, detail="Incorrect current password")
     

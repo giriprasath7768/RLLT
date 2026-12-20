@@ -56,6 +56,7 @@ const screenPaths = {
     'Light Digital Chart': '/admin/light-chart-digital',
     'ISI': '/admin/isi',
     'T-Tom-T Registered Users': '/admin/ttom-users',
+    'SHEMA Registration': '/admin/shema-registration',
     'T-TOMT 357': '/admin/ttomt-357-player',
     'T-TOMT 357 White Player': '/admin/ttomt-357-white-player',
     '7 TNT Players': '/admin/7tnt-players',

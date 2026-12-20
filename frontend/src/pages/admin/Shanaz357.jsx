@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { Tooltip } from 'primereact/tooltip';
 import { Toast } from 'primereact/toast';
+import { formatBookHoverTooltip } from '../../utils/bookUtils';
+import InstantBookTooltip from '../../components/common/InstantBookTooltip';
 
 
 const parseTime = (t) => {
@@ -161,10 +162,7 @@ const Shanaz357 = () => {
     };
 
     const getBookTooltip = (book) => {
-        const bChaps = chaptersDB.filter(c => c.book_id === book.id);
-        const count = bChaps.length;
-        const totalArt = bChaps.reduce((sum, c) => sum + (typeof c.art === 'number' ? c.art : parseTime(c.art)), 0);
-        return `${book.name} - ${count} Chapters - ${formatSum(totalArt)}`;
+        return formatBookHoverTooltip(book, chaptersDB);
     };
 
     const uniqueModules = (() => {
@@ -682,7 +680,7 @@ const Shanaz357 = () => {
     return (
         <div className="min-h-screen bg-white p-2 sm:p-8 flex justify-center items-start font-sans">
             <Toast ref={toast} />
-            <Tooltip target=".book-tooltip-item" position="top" />
+            <InstantBookTooltip targetSelector=".book-tooltip-item" />
             <div className="bg-[#fcf8ef] rounded-[20px] w-full max-w-[650px] pt-4 px-4 pb-2 sm:pt-8 sm:px-8 sm:pb-3 gold-3d-border relative mt-4 sm:mt-0 mb-8 sm:mb-0">
                 {/* Decorative dots in corners */}
                 <div className="absolute top-2 left-2 w-1.5 h-1.5 rounded-full bg-[#d3c09b]"></div>

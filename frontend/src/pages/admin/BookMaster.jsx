@@ -14,12 +14,14 @@ import { Paginator } from 'primereact/paginator';
 import * as XLSX from 'xlsx';
 import '../../assets/css/AdminManagement.css';
 import MobileDataCard from '../../components/common/MobileDataCard';
+import { parseArtToMinutes } from '../../utils/bookUtils';
 
 const BookMaster = () => {
     let emptyBook = {
         id: null,
         name: '',
         short_form: '',
+        category: '',
         author: 'Unknown',
         total_chapters: 0,
         total_verses: 0,
@@ -114,7 +116,13 @@ const BookMaster = () => {
     };
 
     const editBook = (book) => {
-        setBook({ ...book });
+        setBook({
+            ...book,
+            short_form: book.short_form || '',
+            category: book.category || '',
+            author: book.author || '',
+            book_type: book.book_type || ''
+        });
         setBookDialog(true);
     };
 
@@ -141,18 +149,28 @@ const BookMaster = () => {
         setDeleteBooksDialog(true);
     };
 
-    const deleteSelectedBooks = () => {
-        const deletePromises = selectedBooks.map(b => axios.delete(`http://${window.location.hostname}:8000/api/books/${b.id}`, { withCredentials: true }));
-        Promise.all(deletePromises)
-            .then(() => {
-                toast.current.show({ severity: 'success', summary: 'Successful', detail: 'Books Deleted', life: 3000 });
-                setDeleteBooksDialog(false);
-                setSelectedBooks(null);
-                fetchBooks();
-            })
-            .catch(err => {
-                toast.current.show({ severity: 'error', summary: 'Error', detail: 'Bulk deletion failed', life: 3000 });
+    const deleteSelectedBooks = async () => {
+        if (!selectedBooks || selectedBooks.length === 0) return;
+        try {
+            const ids = selectedBooks.map(b => b.id);
+            const res = await axios.post(
+                `http://${window.location.hostname}:8000/api/books/bulk-delete`,
+                ids,
+                { withCredentials: true }
+            );
+            toast.current.show({
+                severity: 'success',
+                summary: 'Successful',
+                detail: res.data?.message || 'Books Deleted',
+                life: 3000
             });
+            setDeleteBooksDialog(false);
+            setSelectedBooks(null);
+            fetchBooks();
+        } catch (err) {
+            const detail = err?.response?.data?.detail || 'Bulk deletion failed';
+            toast.current.show({ severity: 'error', summary: 'Error', detail, life: 4000 });
+        }
     };
 
     const findIndexById = (id) => {
@@ -209,13 +227,14 @@ const BookMaster = () => {
 
                     return {
                         name: String(normalized['bookname'] || normalized['name'] || '').trim(),
-                        short_form: String(normalized['shortform'] || ''),
-                        author: String(normalized['author'] || 'Unknown'),
+                        short_form: String(normalized['shortform'] || normalized['shortname'] || '').trim(),
+                        category: String(normalized['category'] || normalized['bookcategory'] || normalized['cat'] || '').trim(),
+                        author: String(normalized['author'] || 'Unknown').trim(),
                         total_chapters: parseInt(normalized['chapters'] || normalized['chapter'] || normalized['totalchapters']) || 0,
                         total_verses: parseInt(normalized['verses'] || normalized['totalverses']) || 0,
-                        total_art: parseFloat(normalized['totalart'] || normalized['art']) || 0.0,
+                        total_art: parseArtToMinutes(normalized['totalart'] || normalized['art']),
                         ppl: parseFloat(normalized['ppl']) || 0.0,
-                        book_type: String(normalized['booktype'] || normalized['type'] || '')
+                        book_type: String(normalized['booktype'] || normalized['type'] || '').trim()
                     };
                 }).filter(b => b.name !== '');
 
@@ -232,7 +251,10 @@ const BookMaster = () => {
                         setImportDialog(false);
                         fetchBooks();
                     })
-                    .catch(err => toast.current.show({ severity: 'error', summary: 'Error', detail: 'Failed to import bulk Books' }))
+                    .catch(err => {
+                        const detail = err?.response?.data?.detail || 'Failed to import bulk Books';
+                        toast.current.show({ severity: 'error', summary: 'Error', detail, life: 5000 });
+                    })
                     .finally(() => {
                         setLoading(false);
                         e.options.clear();
@@ -307,7 +329,9 @@ const BookMaster = () => {
         return (
             (book.name && book.name.toLowerCase().includes(search)) ||
             (book.short_form && book.short_form.toLowerCase().includes(search)) ||
-            (book.author && book.author.toLowerCase().includes(search))
+            (book.category && book.category.toLowerCase().includes(search)) ||
+            (book.author && book.author.toLowerCase().includes(search)) ||
+            (book.book_type && book.book_type.toLowerCase().includes(search))
         );
     });
 
@@ -329,6 +353,7 @@ const BookMaster = () => {
                         <Column header="S.No" body={(data, options) => options.rowIndex + 1} exportable={false} style={{ width: '4rem' }} headerClassName="admin-table-header"></Column>
                         <Column field="name" header="Book Name" sortable filterField="name" style={{ whiteSpace: 'nowrap', minWidth: '12rem' }} headerClassName="admin-table-header"></Column>
                         <Column field="short_form" header="Short Form" sortable style={{ width: '8%', wordBreak: 'break-word', whiteSpace: 'normal' }} headerClassName="admin-table-header"></Column>
+                        <Column field="category" header="Category" sortable style={{ width: '10%', wordBreak: 'break-word', whiteSpace: 'normal' }} headerClassName="admin-table-header"></Column>
                         <Column field="author" header="Author" body={authorBodyTemplate} sortable style={{ width: '10%', wordBreak: 'break-word', whiteSpace: 'normal' }} headerClassName="admin-table-header"></Column>
                         <Column field="book_type" header="Book Type" sortable style={{ width: '8%' }} headerClassName="admin-table-header"></Column>
                         <Column field="total_chapters" header="Chapters" sortable style={{ width: '8%' }} headerClassName="admin-table-header"></Column>
@@ -369,6 +394,7 @@ const BookMaster = () => {
                                 title={book.name}
                                 data={[
                                     { label: 'Short Form', value: book.short_form },
+                                    { label: 'Category', value: book.category || '-' },
                                     { label: 'Author', value: book.author || 'Unknown' },
                                     { label: 'Chapters', value: book.total_chapters },
                                     { label: 'Verses', value: book.total_verses }
@@ -395,6 +421,11 @@ const BookMaster = () => {
                 <div className="field mb-4">
                     <label htmlFor="short_form" className="font-bold block mb-2">Short Form</label>
                     <InputText id="short_form" value={book.short_form} onChange={(e) => onInputChange(e, 'short_form')} />
+                </div>
+
+                <div className="field mb-4">
+                    <label htmlFor="category" className="font-bold block mb-2">Category</label>
+                    <InputText id="category" value={book.category} onChange={(e) => onInputChange(e, 'category')} />
                 </div>
 
                 <div className="field mb-4">

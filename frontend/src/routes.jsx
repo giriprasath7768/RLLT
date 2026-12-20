@@ -33,6 +33,7 @@ import SevenTNTDayCycleChart from './pages/admin/SevenTNTDayCycleChart';
 import SevenTNTDayCycleChartView from './pages/admin/SevenTNTDayCycleChartView';
 import RLLTTableData from './pages/admin/RLLTTableData';
 import TTOMRegisteredUsers from './pages/admin/TTOMRegisteredUsers';
+import SHEMARegistration from './pages/admin/SHEMARegistration';
 
 import Register from './pages/Register';
 import CreateContent from './pages/admin/CreateContent';
@@ -47,6 +48,7 @@ import SevenTNTPlayers from './pages/admin/SevenTNTPlayers';
 import SevenTNTPlayer from './pages/admin/SevenTNTPlayer';
 import SevenTNTContentManagement from './pages/admin/SevenTNTContentManagement';
 import TTomTPlayer from './pages/admin/TTomTPlayer';
+import SHEMAPlayer from './pages/shema/SHEMAPlayer';
 import TtoMT357Player from './pages/admin/TtoMT357Player';
 import TtoMT357WhitePlayer from './pages/admin/TtoMT357WhitePlayer';
 import TtoMT357WhiteGreenPlayer from './pages/admin/TtoMT357WhiteGreenPlayer';
@@ -187,6 +189,7 @@ const AppRoutes = () => {
                     <Route path="/admin/manage-leaders" element={<ManageLeader />} />
                     <Route path="/admin/settings" element={<Settings />} />
                     <Route path="/admin/ttom-users" element={<TTOMRegisteredUsers />} />
+                    <Route path="/admin/shema-registration" element={<SHEMARegistration />} />
                 </Route>
 
                 {/* Shared Restricted Routes (SuperAdmin, Admin, Leader) */}
@@ -291,6 +294,7 @@ const AppRoutes = () => {
             <Route path="/dashboard/assessment" element={<ProtectedRoute allowedRoles={['student']}><StudentAssessmentTest /></ProtectedRoute>} />
             <Route path="/dashboard/under-review" element={<ProtectedRoute allowedRoles={['student']}><AssessmentUnderReview /></ProtectedRoute>} />
             <Route path="/dashboard/ttom/player" element={<ProtectedRoute allowedRoles={['ttom_user']}><TTomTPlayer /></ProtectedRoute>} />
+            <Route path="/dashboard/shema" element={<ProtectedRoute allowedRoles={['shema_user']}><SHEMAPlayer /></ProtectedRoute>} />
             <Route path="/admin/ttomt-player" element={<ProtectedRoute allowedRoles={['super_admin', 'admin', 'leader']}><TTomTPlayer /></ProtectedRoute>} />
             <Route path="/admin/7tnt-player" element={<ProtectedRoute allowedRoles={['super_admin', 'admin', 'leader']}><SevenTNTPlayer /></ProtectedRoute>} />
             <Route path="/dashboard/student/ttomt-player" element={<ProtectedRoute allowedRoles={['student']}><EnhancedStudentDashboardWrapper><TTomTPlayer /></EnhancedStudentDashboardWrapper></ProtectedRoute>} />

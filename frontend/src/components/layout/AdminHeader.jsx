@@ -6,7 +6,7 @@ import axios from 'axios';
 import ProfileOverlay from './ProfileOverlay';
 import { useThemeContext } from '../../context/ThemeContext';
 
-const AdminHeader = ({ onMenuToggle }) => {
+const AdminHeader = ({ onMenuToggle, hideMenuButton = false }) => {
     const { themeConfig } = useThemeContext();
     const menu = useRef(null);
     const navigate = useNavigate();
@@ -113,13 +113,15 @@ const AdminHeader = ({ onMenuToggle }) => {
             {/* Left: Logo & Brand */}
             <div className="flex items-center gap-2 sm:gap-4">
                 {/* Mobile Menu Button */}
-                <button
-                    onClick={onMenuToggle}
-                    className="lg:hidden p-2 hover:bg-gray-100 focus:bg-gray-100 rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-gray-300"
-                    aria-label="Toggle Menu"
-                >
-                    <i className="pi pi-bars text-xl text-[#051220]"></i>
-                </button>
+                {!hideMenuButton && (
+                    <button
+                        onClick={onMenuToggle}
+                        className="lg:hidden p-2 hover:bg-gray-100 focus:bg-gray-100 rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-gray-300"
+                        aria-label="Toggle Menu"
+                    >
+                        <i className="pi pi-bars text-xl text-[#051220]"></i>
+                    </button>
+                )}
 
                 <img
                     src={themeConfig?.logoUrl || "/custom-logo.png"}

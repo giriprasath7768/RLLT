@@ -37,6 +37,7 @@ class ChapterWithBookResponse(ChapterResponse):
 class BookBase(BaseModel):
     name: str
     short_form: Optional[str] = None
+    category: Optional[str] = None
     author: str = "Unknown"
     total_chapters: int = 0
     total_verses: int = 0
@@ -50,6 +51,7 @@ class BookCreate(BookBase):
 class BookUpdate(BaseModel):
     name: Optional[str] = None
     short_form: Optional[str] = None
+    category: Optional[str] = None
     author: Optional[str] = None
     total_chapters: Optional[int] = None
     total_verses: Optional[int] = None

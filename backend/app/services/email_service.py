@@ -320,3 +320,53 @@ def send_student_activation_email(to_email: str, name: str, enrollment: str, pas
     msg.attach(MIMEText(html_body, "html"))
 
     return _dispatch_mime_message(msg, to_email, "Student activation")
+
+
+def _build_shema_registration_email_html(name: str, email: str, mobile_number: str, password: str) -> str:
+    """Build a professional HTML email body for new SHEMA Registration."""
+    return f"""\
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+</head>
+<body style="margin:0;padding:0;background-color:#0a1929;font-family:'Segoe UI',Arial,sans-serif;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#0a1929;">
+    <tr>
+      <td align="center" style="padding:40px 20px;">
+        <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="background-color:#0d2137;border-radius:16px;">
+          <tr>
+            <td style="padding:40px;text-align:center;">
+              <h1 style="color:#cca673;">MEDIA PLATFORM – SHEMA</h1>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:40px;">
+              <h2 style="color:#ffffff;">Welcome, {name}!</h2>
+              <p style="color:#b8c6d3;">Your SHEMA account has been successfully registered.</p>
+              <p style="color:#ffffff;"><strong>Email ID:</strong> {email}</p>
+              <p style="color:#ffffff;"><strong>Mobile Number:</strong> {mobile_number}</p>
+              <p style="color:#ffffff;"><strong>Generated Password:</strong> <span style="color:#cca673;font-size:16px;font-weight:700;">{password}</span></p>
+              <br>
+              <a href="{settings.FRONTEND_URL}" style="display:inline-block;padding:14px 40px;background-color:#cca673;font-weight:700;color:#0a1929;text-decoration:none;border-radius:6px;">LOGIN TO PORTAL</a>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+
+def send_shema_registration_email(to_email: str, name: str, mobile_number: str, password: str) -> bool:
+    """Send welcome email with generated password to a newly registered SHEMA user."""
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = "Welcome to SHEMA – Your Account Credentials"
+    msg["From"] = settings.MAIL_FROM
+    msg["To"] = to_email
+
+    html_body = _build_shema_registration_email_html(name, to_email, mobile_number, password)
+    msg.attach(MIMEText(html_body, "html"))
+
+    return _dispatch_mime_message(msg, to_email, "SHEMA registration")

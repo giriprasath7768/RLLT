@@ -403,7 +403,14 @@ const extractPlanFromApiData = (apiData) => {
     };
 };
 
-const ReadingPlanStudentView = () => {
+const ReadingPlanStudentView = ({
+    embeddedMode = false,
+    embeddedChartData = null,
+    onFlipBack = null,
+    onActiveDayChange = null,
+    onPlayBookItem = null,
+    activePlayingBook = null
+} = {}) => {
     const location = useLocation();
     const navigate = useNavigate();
     const toast = useRef(null);
@@ -460,6 +467,25 @@ const ReadingPlanStudentView = () => {
 
     useEffect(() => {
         const loadChart = async () => {
+            if (embeddedMode) {
+                setIsLoading(true);
+                try {
+                    if (embeddedChartData && embeddedChartData.assigned && embeddedChartData.state_payload) {
+                        const loaded = extractPlanFromApiData(embeddedChartData);
+                        setPlan(loaded);
+                        setSelectedDayNum(1);
+                    } else {
+                        setPlan(null);
+                    }
+                } catch (err) {
+                    console.error('Error parsing embedded SHEMA chart:', err);
+                    setPlan(null);
+                } finally {
+                    setIsLoading(false);
+                }
+                return;
+            }
+
             setIsLoading(true);
             try {
                 if (location.state?.readingPlanId) {
@@ -543,7 +569,7 @@ const ReadingPlanStudentView = () => {
         };
 
         loadChart();
-    }, [location.state, host]);
+    }, [location.state, host, embeddedMode, embeddedChartData]);
 
     // Load & persist completed days in localStorage per chart
     const storageKey = useMemo(() => {
@@ -880,6 +906,16 @@ const ReadingPlanStudentView = () => {
         return rows;
     }, [morningItems, eveningItems, selectedMode]);
 
+    useEffect(() => {
+        if (typeof onActiveDayChange === 'function' && plan) {
+            onActiveDayChange({
+                dayNum: selectedDayNum,
+                morningItems,
+                eveningItems
+            });
+        }
+    }, [selectedDayNum, morningItems, eveningItems, plan, onActiveDayChange]);
+
     // Extract all unique books across the entire chart in canonical order for One Day Seminar view,
     // split evenly into Morning (first half) and Evening (second half) matching the reference screenshot
     const { seminarMorningBooks, seminarEveningBooks } = useMemo(() => {
@@ -1174,11 +1210,16 @@ const ReadingPlanStudentView = () => {
     };
 
     const handleOpenSMT = () => {
+        if (embeddedMode && userRole === 'shema_user') {
+            if (onFlipBack) onFlipBack();
+            return;
+        }
         const smtPath = `${baseRoute}/book-index?days=${totalDays}`;
         navigate(smtPath, { state: buildPlayerNavigationState() });
     };
 
     const handleOpenChartStudents = () => {
+        if (embeddedMode && userRole === 'shema_user') return;
         const csPath = `${baseRoute}/reading-plan/chart-students`;
         navigate(csPath, {
             state: {
@@ -1196,12 +1237,22 @@ const ReadingPlanStudentView = () => {
     };
 
     const handleOpenTTomT = () => {
+        if (embeddedMode && userRole === 'shema_user') {
+            if (onFlipBack) onFlipBack();
+            return;
+        }
         const ttomtPath = `${baseRoute}/ttomt-player?days=${totalDays}`;
         navigate(ttomtPath, { state: buildPlayerNavigationState() });
     };
 
     return (
-        <div className="min-h-screen bg-white p-2 sm:p-5 flex flex-col items-center justify-center font-sans select-none overflow-x-hidden">
+        <div
+            className={
+                embeddedMode
+                    ? 'w-full bg-transparent p-0 flex flex-col items-center justify-center font-sans select-none'
+                    : 'min-h-screen bg-white p-2 sm:p-5 flex flex-col items-center justify-center font-sans select-none overflow-x-hidden'
+            }
+        >
             <Toast ref={toast} />
 
             <style>{`
@@ -1358,51 +1409,71 @@ const ReadingPlanStudentView = () => {
                 }
             `}</style>
 
-            {/* Top Breadcrumb / Back Navigation Bar */}
-            <div className="w-full max-w-[1040px] mb-3 flex flex-wrap items-center justify-between gap-2 px-1">
-                <div className="flex items-center gap-2">
-                    <button
-                        type="button"
-                        onClick={() => navigate(`${baseRoute}/chart-listing/reading-plan`)}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#071f46] hover:bg-[#0d2e66] text-cyan-200 border border-cyan-500/50 text-xs sm:text-sm font-bold transition-all shadow cursor-pointer"
-                    >
-                        <i className="pi pi-arrow-left text-xs"></i>
-                        <span>Back to Reading Plan List</span>
-                    </button>
-                    {plan && (
+            {/* Top Breadcrumb / Back Navigation Bar (hidden in embeddedMode) */}
+            {!embeddedMode && (
+                <div className="w-full max-w-[1040px] mb-3 flex flex-wrap items-center justify-between gap-2 px-1">
+                    <div className="flex items-center gap-2">
                         <button
                             type="button"
-                            onClick={() =>
-                                navigate(`${baseRoute}/reading-plan/view`, {
-                                    state: {
-                                        readingPlanId: plan.id,
-                                        preselect: {
-                                            module: plan.mdl,
-                                            facet: plan.fct,
-                                            phase: plan.phs
-                                        }
-                                    }
-                                })
-                            }
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#071f46] hover:bg-[#0d2e66] text-white border border-blue-400/40 text-xs sm:text-sm font-bold transition-all shadow cursor-pointer"
+                            onClick={() => navigate(`${baseRoute}/chart-listing/reading-plan`)}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#071f46] hover:bg-[#0d2e66] text-cyan-200 border border-cyan-500/50 text-xs sm:text-sm font-bold transition-all shadow cursor-pointer"
                         >
-                            <i className="pi pi-table text-xs text-cyan-300"></i>
-                            <span>Table View</span>
+                            <i className="pi pi-arrow-left text-xs"></i>
+                            <span>Back to Reading Plan List</span>
                         </button>
+                        {plan && (
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    navigate(`${baseRoute}/reading-plan/view`, {
+                                        state: {
+                                            readingPlanId: plan.id,
+                                            preselect: {
+                                                module: plan.mdl,
+                                                facet: plan.fct,
+                                                phase: plan.phs
+                                            }
+                                        }
+                                    })
+                                }
+                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#071f46] hover:bg-[#0d2e66] text-white border border-blue-400/40 text-xs sm:text-sm font-bold transition-all shadow cursor-pointer"
+                            >
+                                <i className="pi pi-table text-xs text-cyan-300"></i>
+                                <span>Table View</span>
+                            </button>
+                        )}
+                    </div>
+
+                    {plan && (
+                        <div className="text-xs sm:text-sm font-extrabold text-[#0B2149] tracking-wider uppercase">
+                            {plan.chartName} • {totalDays} Days
+                        </div>
                     )}
                 </div>
-
-                {plan && (
-                    <div className="text-xs sm:text-sm font-extrabold text-[#0B2149] tracking-wider uppercase">
-                        {plan.chartName} • {totalDays} Days
-                    </div>
-                )}
-            </div>
+            )}
 
             {isLoading ? (
                 <div className="w-full max-w-[1050px] h-[560px] rounded-[34px] rllt-outer-chassis flex flex-col items-center justify-center text-cyan-200">
                     <i className="pi pi-spin pi-spinner text-4xl text-cyan-400 mb-3"></i>
                     <p className="font-bold tracking-wider uppercase text-sm">Loading Student View...</p>
+                </div>
+            ) : embeddedMode && !plan ? (
+                <div className="w-full max-w-[1060px] h-[520px] rounded-[34px] p-4 rllt-outer-chassis flex flex-col items-center justify-center text-center relative">
+                    {onFlipBack && (
+                        <button
+                            type="button"
+                            onClick={onFlipBack}
+                            title="Flip Back"
+                            className="absolute top-6 right-6 w-12 h-12 rounded-full bg-gradient-to-b from-[#174ea6] via-[#041230] to-[#00030c] border-[2.5px] border-[#80f8ff] text-white flex items-center justify-center shadow-[0_0_20px_rgba(0,225,255,0.95)] hover:scale-105 transition-transform cursor-pointer"
+                        >
+                            <i className="pi pi-info-circle text-2xl"></i>
+                        </button>
+                    )}
+                    <i className="pi pi-calendar text-5xl text-cyan-300 mb-4"></i>
+                    <h3 className="text-white text-xl font-black tracking-wider uppercase m-0 mb-2">No Chart Assigned Yet</h3>
+                    <p className="text-cyan-100/80 text-sm max-w-md m-0">
+                        Once an administrator assigns a Reading Plan chart to your SHEMA account, your full schedule will appear here.
+                    </p>
                 </div>
             ) : (
                 /* ==================== OUTER MIDNIGHT-BLUE NEON CHASSIS ==================== */
@@ -1587,7 +1658,7 @@ const ReadingPlanStudentView = () => {
 
                                 {/* Right Side Vertical Divider + Partnership Two-Handshaking Symbol */}
                                 <div
-                                    className="relative z-10 flex items-center gap-3 sm:gap-4 shrink-0 pr-3 sm:pr-5"
+                                    className="relative z-10 flex items-center gap-3 sm:gap-4 pr-3 sm:pr-5 shrink-0"
                                     title="Partnership"
                                 >
                                     <span className="h-7 w-[2.5px] bg-white/90 shadow-[0_0_8px_rgba(255,255,255,0.8)]"></span>
@@ -1602,8 +1673,8 @@ const ReadingPlanStudentView = () => {
                                 </div>
                             </div>
 
-                            {/* Right Circular 3D Glowing Glass Orb Buttons: Menu, D, N, A */}
-                            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 relative pr-1">
+                            {/* Right Circular 3D Glowing Glass Orb Buttons: Menu, (D, N, A hidden in embeddedMode), Flip-Back i */}
+                            <div className="flex items-center gap-2 shrink-0 relative pr-1">
                                 {/* Hamburger Menu Button */}
                                 <button
                                     type="button"
@@ -1614,35 +1685,51 @@ const ReadingPlanStudentView = () => {
                                     <i className="pi pi-bars text-lg sm:text-2xl font-black"></i>
                                 </button>
 
-                                {/* D Button (Cobalt-Cyan Glass Sphere) -> Redirect to SMT Page with respective books */}
-                                <button
-                                    type="button"
-                                    onClick={handleOpenSMT}
-                                    title="Open SMT Page (Books)"
-                                    className="w-12 h-12 sm:w-[56px] sm:h-[56px] rounded-full bg-gradient-to-b from-[#7dd3fc] via-[#0284c7] to-[#172554] border-[2.5px] border-[#bae6fd] text-white font-black italic text-xl sm:text-[26px] flex items-center justify-center shadow-[0_0_22px_rgba(0,195,255,1),inset_0_4px_7px_rgba(255,255,255,0.95)] hover:scale-105 transition-transform cursor-pointer"
-                                >
-                                    D
-                                </button>
+                                {!embeddedMode && (
+                                    <>
+                                        {/* D Button (Cobalt-Cyan Glass Sphere) -> Redirect to SMT Page with respective books */}
+                                        <button
+                                            type="button"
+                                            onClick={handleOpenSMT}
+                                            title="Open SMT Page (Books)"
+                                            className="w-12 h-12 sm:w-[56px] sm:h-[56px] rounded-full bg-gradient-to-b from-[#7dd3fc] via-[#0284c7] to-[#172554] border-[2.5px] border-[#bae6fd] text-white font-black italic text-xl sm:text-[26px] flex items-center justify-center shadow-[0_0_22px_rgba(0,195,255,1),inset_0_4px_7px_rgba(255,255,255,0.95)] hover:scale-105 transition-transform cursor-pointer"
+                                        >
+                                            D
+                                        </button>
 
-                                {/* N Button (Hot-Magenta Glass Sphere) -> Redirect to Chart Students page */}
-                                <button
-                                    type="button"
-                                    onClick={handleOpenChartStudents}
-                                    title="Open Chart Students (Bulk & Individual Done)"
-                                    className="w-12 h-12 sm:w-[56px] sm:h-[56px] rounded-full bg-gradient-to-b from-[#fbcfe8] via-[#d946ef] to-[#4a044e] border-[2.5px] border-[#f5d0fe] text-white font-black italic text-xl sm:text-[26px] flex items-center justify-center shadow-[0_0_22px_rgba(232,121,249,1),inset_0_4px_7px_rgba(255,255,255,0.95)] hover:scale-105 transition-transform cursor-pointer"
-                                >
-                                    N
-                                </button>
+                                        {/* N Button (Hot-Magenta Glass Sphere) -> Redirect to Chart Students page */}
+                                        <button
+                                            type="button"
+                                            onClick={handleOpenChartStudents}
+                                            title="Open Chart Students (Bulk & Individual Done)"
+                                            className="w-12 h-12 sm:w-[56px] sm:h-[56px] rounded-full bg-gradient-to-b from-[#fbcfe8] via-[#d946ef] to-[#4a044e] border-[2.5px] border-[#f5d0fe] text-white font-black italic text-xl sm:text-[26px] flex items-center justify-center shadow-[0_0_22px_rgba(232,121,249,1),inset_0_4px_7px_rgba(255,255,255,0.95)] hover:scale-105 transition-transform cursor-pointer"
+                                        >
+                                            N
+                                        </button>
 
-                                {/* A Button (Neon-Green Glass Sphere) -> Redirect to TTomT Player with respective audios */}
-                                <button
-                                    type="button"
-                                    onClick={handleOpenTTomT}
-                                    title="Open TTomT Player (Audios)"
-                                    className="w-12 h-12 sm:w-[56px] sm:h-[56px] rounded-full bg-gradient-to-b from-[#bbf7d0] via-[#16a34a] to-[#052e16] border-[2.5px] border-[#dcfce7] text-white font-black italic text-xl sm:text-[26px] flex items-center justify-center shadow-[0_0_22px_rgba(74,222,128,1),inset_0_4px_7px_rgba(255,255,255,0.95)] hover:scale-105 transition-transform cursor-pointer"
-                                >
-                                    A
-                                </button>
+                                        {/* A Button (Neon-Green Glass Sphere) -> Redirect to TTomT Player with respective audios */}
+                                        <button
+                                            type="button"
+                                            onClick={handleOpenTTomT}
+                                            title="Open TTomT Player (Audios)"
+                                            className="w-12 h-12 sm:w-[56px] sm:h-[56px] rounded-full bg-gradient-to-b from-[#bbf7d0] via-[#16a34a] to-[#052e16] border-[2.5px] border-[#dcfce7] text-white font-black italic text-xl sm:text-[26px] flex items-center justify-center shadow-[0_0_22px_rgba(74,222,128,1),inset_0_4px_7px_rgba(255,255,255,0.95)] hover:scale-105 transition-transform cursor-pointer"
+                                        >
+                                            A
+                                        </button>
+                                    </>
+                                )}
+
+                                {/* Flip Back 'i' Button (shown when embedded on SHEMA 3D back face) */}
+                                {onFlipBack && (
+                                    <button
+                                        type="button"
+                                        onClick={onFlipBack}
+                                        title="Flip back to Front View"
+                                        className="w-12 h-12 sm:w-[56px] sm:h-[56px] rounded-full bg-gradient-to-b from-[#174ea6] via-[#041230] to-[#00030c] border-[2.5px] border-[#80f8ff] text-cyan-200 flex items-center justify-center shadow-[0_0_20px_rgba(0,225,255,0.95),inset_0_3px_6px_rgba(255,255,255,0.75)] hover:scale-105 transition-transform cursor-pointer"
+                                    >
+                                        <i className="pi pi-info-circle text-xl sm:text-2xl font-black"></i>
+                                    </button>
+                                )}
 
                                 {/* Dropdown Menu from Hamburger Button */}
                                 {showMenuDropdown && (
@@ -2454,19 +2541,28 @@ const ReadingPlanStudentView = () => {
                                                                     </div>
                                                                 )
                                                             ) : morningItems.length > 0 ? (
-                                                                morningItems.map((item, idx) => (
+                                                                morningItems.map((item, idx) => {
+                                                                    const isPlayingItem = Boolean(activePlayingBook && activePlayingBook === item.book);
+                                                                    return (
                                                                     <div
                                                                         key={`lv_m_${idx}`}
-                                                                        className="min-h-[38px] rounded-full bg-gradient-to-b from-[#ffffff] via-[#eef7ff] to-[#cde6ff] border border-[#60a5fa] px-1.5 py-1 flex items-center justify-between gap-2 shadow-[0_2px_6px_rgba(4,29,74,0.18),inset_0_1px_2px_rgba(255,255,255,0.95)] shrink-0"
+                                                                        onClick={() => onPlayBookItem && onPlayBookItem({ book: item.book, period: 'morning', time: item.time, dayNum: selectedDayNum })}
+                                                                        title={onPlayBookItem ? `Click to play audio: ${item.book}` : item.book}
+                                                                        className={`min-h-[38px] rounded-full bg-gradient-to-b from-[#ffffff] via-[#eef7ff] to-[#cde6ff] border px-1.5 py-1 flex items-center justify-between gap-2 shadow-[0_2px_6px_rgba(4,29,74,0.18),inset_0_1px_2px_rgba(255,255,255,0.95)] shrink-0 ${
+                                                                            onPlayBookItem ? 'cursor-pointer hover:brightness-95 active:scale-[0.99] transition-all' : ''
+                                                                        } ${isPlayingItem ? 'border-[#0284c7] ring-2 ring-[#38bdf8]' : 'border-[#60a5fa]'}`}
                                                                     >
                                                                         <span className="w-10 sm:w-12 h-7 sm:h-8 rounded-full bg-gradient-to-b from-[#1d4ed8] via-[#0f296b] to-[#020b24] border border-[#7dd3fc] text-white font-black text-sm sm:text-lg flex items-center justify-center shrink-0 shadow-[0_0_8px_rgba(0,180,255,0.6)]">
                                                                             {idx + 1}
                                                                         </span>
                                                                         <span
                                                                             title={item.book}
-                                                                            className="flex-1 text-center font-black text-sm sm:text-lg text-[#041d4a] tracking-tight truncate px-1"
+                                                                            className="flex-1 text-center font-black text-sm sm:text-lg text-[#041d4a] tracking-tight truncate px-1 flex items-center justify-center gap-1.5"
                                                                         >
-                                                                            {item.book}
+                                                                            {onPlayBookItem && (
+                                                                                <i className={`pi ${isPlayingItem ? 'pi-volume-up text-[#0284c7]' : 'pi-play-circle text-[#0284c7]/80'} text-sm shrink-0`}></i>
+                                                                            )}
+                                                                            <span className="truncate">{item.book}</span>
                                                                         </span>
                                                                         {item.time ? (
                                                                             <span className="px-2 py-0.5 rounded-full bg-[#041d4a] text-cyan-200 font-black text-[11px] sm:text-xs shrink-0">
@@ -2476,7 +2572,8 @@ const ReadingPlanStudentView = () => {
                                                                             <span className="w-6 shrink-0" />
                                                                         )}
                                                                     </div>
-                                                                ))
+                                                                    );
+                                                                })
                                                             ) : (
                                                                 <div className="flex-1 flex items-center justify-center text-sm font-bold text-[#041d4a]/60 py-6">
                                                                     No Morning Readings
@@ -2541,19 +2638,28 @@ const ReadingPlanStudentView = () => {
                                                                     </div>
                                                                 )
                                                             ) : eveningItems.length > 0 ? (
-                                                                eveningItems.map((item, idx) => (
+                                                                eveningItems.map((item, idx) => {
+                                                                    const isPlayingItem = Boolean(activePlayingBook && activePlayingBook === item.book);
+                                                                    return (
                                                                     <div
                                                                         key={`lv_e_${idx}`}
-                                                                        className="min-h-[38px] rounded-full bg-gradient-to-b from-[#ffffff] via-[#f5f0ff] to-[#e9d5ff] border border-[#a855f7]/60 px-1.5 py-1 flex items-center justify-between gap-2 shadow-[0_2px_6px_rgba(30,27,75,0.18),inset_0_1px_2px_rgba(255,255,255,0.95)] shrink-0"
+                                                                        onClick={() => onPlayBookItem && onPlayBookItem({ book: item.book, period: 'evening', time: item.time, dayNum: selectedDayNum })}
+                                                                        title={onPlayBookItem ? `Click to play audio: ${item.book}` : item.book}
+                                                                        className={`min-h-[38px] rounded-full bg-gradient-to-b from-[#ffffff] via-[#f5f0ff] to-[#e9d5ff] border px-1.5 py-1 flex items-center justify-between gap-2 shadow-[0_2px_6px_rgba(30,27,75,0.18),inset_0_1px_2px_rgba(255,255,255,0.95)] shrink-0 ${
+                                                                            onPlayBookItem ? 'cursor-pointer hover:brightness-95 active:scale-[0.99] transition-all' : ''
+                                                                        } ${isPlayingItem ? 'border-[#9333ea] ring-2 ring-[#d946ef]' : 'border-[#a855f7]/60'}`}
                                                                     >
                                                                         <span className="w-10 sm:w-12 h-7 sm:h-8 rounded-full bg-gradient-to-b from-[#1d4ed8] via-[#0f296b] to-[#020b24] border border-[#7dd3fc] text-white font-black text-sm sm:text-lg flex items-center justify-center shrink-0 shadow-[0_0_8px_rgba(0,180,255,0.6)]">
                                                                             {idx + 1}
                                                                         </span>
                                                                         <span
                                                                             title={item.book}
-                                                                            className="flex-1 text-center font-black text-sm sm:text-lg text-[#041d4a] tracking-tight truncate px-1"
+                                                                            className="flex-1 text-center font-black text-sm sm:text-lg text-[#041d4a] tracking-tight truncate px-1 flex items-center justify-center gap-1.5"
                                                                         >
-                                                                            {item.book}
+                                                                            {onPlayBookItem && (
+                                                                                <i className={`pi ${isPlayingItem ? 'pi-volume-up text-[#9333ea]' : 'pi-play-circle text-[#9333ea]/80'} text-sm shrink-0`}></i>
+                                                                            )}
+                                                                            <span className="truncate">{item.book}</span>
                                                                         </span>
                                                                         {item.time ? (
                                                                             <span className="px-2 py-0.5 rounded-full bg-[#1e1b4b] text-pink-200 font-black text-[11px] sm:text-xs shrink-0">
@@ -2563,7 +2669,8 @@ const ReadingPlanStudentView = () => {
                                                                             <span className="w-6 shrink-0" />
                                                                         )}
                                                                     </div>
-                                                                ))
+                                                                    );
+                                                                })
                                                             ) : (
                                                                 <div className="flex-1 flex items-center justify-center text-sm font-bold text-[#041d4a]/60 py-6">
                                                                     No Evening Readings
@@ -2737,7 +2844,7 @@ const ReadingPlanStudentView = () => {
                                         {/* Calendar Section */}
                                         <div className="flex-1 px-1 sm:px-2 pt-0.5 pb-1 flex flex-col justify-between">
                                             {/* Top Glossy 3D Day Pill Banner (Dynamic Color Ball Highlight) */}
-                                            <div className="w-full max-w-[430px] mx-auto h-12 sm:h-[54px] rounded-full rllt-day-pill-themed px-4 flex items-center justify-center mb-1.5">
+                                            <div className="w-full max-w-[430px] mx-auto h-12 sm:h-[54px] rounded-full rllt-day-pill-themed flex items-center justify-center px-4 mb-1.5">
                                                 <span
                                                     className="text-2xl sm:text-[30px] font-black tracking-wide transition-colors duration-300"
                                                     style={{ color: activeOrb.textColor }}
@@ -2757,7 +2864,7 @@ const ReadingPlanStudentView = () => {
                                                     <i className="pi pi-chevron-left text-base sm:text-xl font-black"></i>
                                                 </button>
 
-                                                <span className="text-lg sm:text-[23px] font-black text-[#041d4a] tracking-widest uppercase text-center whitespace-nowrap min-w-[180px] sm:min-w-[230px]">
+                                                <span className="text-lg sm:text-[23px] font-black text-[#041d4a] tracking-widest uppercase min-w-[180px] sm:min-w-[230px] text-center whitespace-nowrap">
                                                     {activeMonthName} &nbsp; {activeYear}
                                                 </span>
 
@@ -2778,7 +2885,7 @@ const ReadingPlanStudentView = () => {
                                                     return (
                                                         <div
                                                             key={wd}
-                                                            className={`py-1.5 rounded-lg text-center text-xs sm:text-sm font-black tracking-wider transition-all ${
+                                                            className={`py-1.5 rounded-lg text-center font-black text-xs sm:text-sm tracking-wider transition-all ${
                                                                 isActiveWd
                                                                     ? 'rllt-cal-cell-active border'
                                                                     : 'text-[#041d4a]'
@@ -2799,7 +2906,7 @@ const ReadingPlanStudentView = () => {
                                             </div>
 
                                             {/* Calendar Days Grid inside Soft Beveled Frame */}
-                                            <div className="p-2 rounded-2xl bg-[#dff0ff]/70 border-2 border-[#6cb8ff] shadow-[inset_0_2px_6px_rgba(255,255,255,0.9),0_4px_10px_rgba(4,29,74,0.22)] flex-1 flex flex-col justify-center">
+                                            <div className="p-2 rounded-2xl bg-[#dff0ff]/70 border-2 border-[#6cb8ff] shadow-[inset_0_2px_6px_rgba(255,255,255,0.9),0_4px_10px_rgba(4,29,74,0.22)]">
                                                 <div className="grid grid-cols-7 gap-1.5">
                                                     {calendarCells.map((cell, idx) => {
                                                         if (cell === null) {
@@ -2846,7 +2953,7 @@ const ReadingPlanStudentView = () => {
                                                                 <span>{calDate}</span>
                                                                 {isDone && (
                                                                     <span
-                                                                        className={`absolute top-0.5 right-1 text-[9px] font-black leading-none ${
+                                                                        className={`absolute top-0.5 right-0.5 text-[9px] font-black leading-none ${
                                                                             isSelected
                                                                                 ? activeOrb.color === '#fafa33'
                                                                                     ? 'text-emerald-900'
@@ -2928,8 +3035,8 @@ const ReadingPlanStudentView = () => {
                                                     />
                                                 ))}
                                                 <div className="w-2 h-2 rounded-full bg-white shadow-[0_0_8px_#00ffff] z-10"></div>
-                                                <div className="absolute w-[2.5px] h-4 bg-white top-3 left-1/2 -translate-x-1/2 origin-bottom rounded shadow-[0_0_8px_#00ffff]"></div>
-                                                <div className="absolute w-4 h-[2.5px] bg-cyan-100 top-1/2 left-1/2 origin-left rotate-[22deg] rounded shadow-[0_0_8px_#00ffff]"></div>
+                                                <div className="absolute w-[2px] h-4 bg-white top-3 left-1/2 -translate-x-1/2 origin-bottom rounded shadow-[0_0_8px_#00ffff]"></div>
+                                                <div className="absolute w-4 h-[2px] bg-cyan-100 top-1/2 left-1/2 origin-left rotate-[22deg] rounded shadow-[0_0_8px_#00ffff]"></div>
                                             </div>
 
                                             {/* 7-Segment Style Digital Time Readout */}
@@ -3041,7 +3148,7 @@ const ReadingPlanStudentView = () => {
                                                             type="button"
                                                             onClick={() => setViewLayout('list')}
                                                             title="List View"
-                                                            className={`p-1.5 rounded transition-colors cursor-pointer ${
+                                                            className={`p-1 rounded transition-colors cursor-pointer ${
                                                                 viewLayout === 'list' ? 'text-cyan-300 bg-white/15' : 'text-white/80 hover:text-white'
                                                             }`}
                                                         >
@@ -3057,7 +3164,7 @@ const ReadingPlanStudentView = () => {
                                                             type="button"
                                                             onClick={() => setViewLayout('grid')}
                                                             title="Grid View"
-                                                            className={`p-1.5 rounded transition-colors cursor-pointer ${
+                                                            className={`p-1 rounded transition-colors cursor-pointer ${
                                                                 viewLayout === 'grid' ? 'text-cyan-300 bg-white/15' : 'text-white/80 hover:text-white'
                                                             }`}
                                                         >
@@ -3073,7 +3180,7 @@ const ReadingPlanStudentView = () => {
                                                                     return (
                                                                         <div
                                                                             key={`m_hdr_${idx}`}
-                                                                            className="w-full h-8 sm:h-9 rounded-full rllt-day-pill border border-[#38bdf8] px-3 flex items-center justify-center gap-2 shadow shrink-0"
+                                                                            className="w-full h-8 sm:h-9 rounded-full rllt-day-pill border border-[#38bdf8] flex items-center justify-center gap-2 px-3 shadow shrink-0"
                                                                         >
                                                                             <span className="text-lg leading-none">☀️</span>
                                                                             <span className="font-black text-sm sm:text-base text-[#041d4a] tracking-wide">
@@ -3087,7 +3194,7 @@ const ReadingPlanStudentView = () => {
                                                                     return (
                                                                         <div
                                                                             key={`e_hdr_${idx}`}
-                                                                            className="w-full h-8 sm:h-9 rounded-full border-2 border-[#f0abfc] px-3 flex items-center justify-center gap-2 shadow-md shrink-0 mt-1"
+                                                                            className="w-full h-8 sm:h-9 rounded-full border-2 border-[#f0abfc] flex items-center justify-center gap-2 px-3 shadow-md shrink-0 mt-1"
                                                                             style={{
                                                                                 background:
                                                                                     'linear-gradient(180deg, #ffe4fb 0%, #f472e6 55%, #d946ef 100%)'
@@ -3112,29 +3219,55 @@ const ReadingPlanStudentView = () => {
                                                                     );
                                                                 }
 
+                                                                const isPlayingSlot = Boolean(activePlayingBook && activePlayingBook === slot.book);
                                                                 return (
                                                                     <div
                                                                         key={`item_${idx}`}
-                                                                        className="flex items-center gap-2 min-h-[34px] border-b border-[#3b82f6]/30 last:border-b-0 pb-0.5 shrink-0"
+                                                                        onClick={() => onPlayBookItem && onPlayBookItem({ book: slot.book, period: slot.period, time: slot.time, dayNum: selectedDayNum })}
+                                                                        title={onPlayBookItem ? `Click to play audio: ${slot.book}` : slot.book}
+                                                                        className={`flex items-center gap-2 min-h-[34px] border-b border-[#3b82f6]/30 last:border-b-0 pb-0.5 shrink-0 ${
+                                                                            onPlayBookItem ? 'cursor-pointer group' : ''
+                                                                        }`}
                                                                     >
                                                                         {/* Left Serial Number Circle (1, 2, 3...) ONLY for reading items */}
-                                                                        <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full rllt-day-pill border border-[#0284c7] flex items-center justify-center font-black text-sm sm:text-base text-[#041d4a] shrink-0 shadow">
+                                                                        <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full rllt-day-pill border flex items-center justify-center font-black text-[#041d4a] text-sm sm:text-base shrink-0 shadow transition-transform ${
+                                                                            onPlayBookItem ? 'group-hover:scale-105' : ''
+                                                                        } ${isPlayingSlot ? 'border-[#0284c7] ring-2 ring-[#38bdf8]' : 'border-[#0284c7]'}`}>
                                                                             {slot.serialNum}
                                                                         </div>
 
                                                                         {/* Right Reading Item Content */}
                                                                         <div
-                                                                            className={`flex-1 min-h-[32px] rounded-xl px-2.5 py-1 flex items-center justify-between gap-1.5 border shadow-sm ${
+                                                                            className={`flex-1 min-h-[32px] rounded-xl px-2.5 py-1 flex items-center justify-between gap-1.5 border shadow-sm min-w-0 transition-all ${
+                                                                                onPlayBookItem ? 'group-hover:brightness-95 group-active:scale-[0.99]' : ''
+                                                                            } ${
                                                                                 slot.period === 'evening'
-                                                                                    ? 'bg-gradient-to-r from-[#f3e8ff] to-[#fae8ff] border-[#c084fc] text-[#1e1b4b]'
-                                                                                    : 'bg-gradient-to-r from-[#ecfdf5] to-[#e0f2fe] border-[#38bdf8] text-[#064e3b]'
+                                                                                    ? isPlayingSlot
+                                                                                        ? 'bg-gradient-to-r from-[#e9d5ff] to-[#f5d0fe] border-[#9333ea] ring-2 ring-[#d946ef] text-[#1e1b4b]'
+                                                                                        : 'bg-gradient-to-r from-[#f3e8ff] to-[#fae8ff] border-[#c084fc] text-[#1e1b4b]'
+                                                                                    : isPlayingSlot
+                                                                                        ? 'bg-gradient-to-r from-[#d1fae5] to-[#bae6fd] border-[#0284c7] ring-2 ring-[#38bdf8] text-[#064e3b]'
+                                                                                        : 'bg-gradient-to-r from-[#ecfdf5] to-[#e0f2fe] border-[#38bdf8] text-[#064e3b]'
                                                                             }`}
                                                                         >
                                                                             <span
-                                                                                title={slot.book}
-                                                                                className="font-black text-xs sm:text-[13px] tracking-tight leading-tight"
+                                                                                title={onPlayBookItem ? `Click to play audio: ${slot.book}` : slot.book}
+                                                                                className="font-black text-xs sm:text-[13px] tracking-tight leading-tight flex items-center gap-1.5 min-w-0"
                                                                             >
-                                                                                {slot.book}
+                                                                                {onPlayBookItem && (
+                                                                                    <i
+                                                                                        className={`pi ${
+                                                                                            isPlayingSlot
+                                                                                                ? 'pi-volume-up'
+                                                                                                : 'pi-play-circle'
+                                                                                        } text-sm shrink-0 ${
+                                                                                            slot.period === 'evening'
+                                                                                                ? 'text-[#7e22ce]'
+                                                                                                : 'text-[#0284c7]'
+                                                                                        }`}
+                                                                                    ></i>
+                                                                                )}
+                                                                                <span>{slot.book}</span>
                                                                             </span>
                                                                             {slot.time && (
                                                                                 <span
@@ -3162,19 +3295,31 @@ const ReadingPlanStudentView = () => {
                                                                 </div>
                                                                 <div className="grid grid-cols-1 gap-1.5">
                                                                     {morningItems.length > 0 ? (
-                                                                        morningItems.map((item, i) => (
+                                                                        morningItems.map((item, i) => {
+                                                                            const isPlayingItem = Boolean(activePlayingBook && activePlayingBook === item.book);
+                                                                            return (
                                                                             <div
                                                                                 key={i}
-                                                                                className="p-2 rounded-xl bg-white/85 border border-[#0284c7] flex items-center justify-between text-xs font-black text-[#041d4a]"
+                                                                                onClick={() => onPlayBookItem && onPlayBookItem({ book: item.book, period: 'morning', time: item.time, dayNum: selectedDayNum })}
+                                                                                title={onPlayBookItem ? `Click to play audio: ${item.book}` : item.book}
+                                                                                className={`p-2 rounded-xl bg-white/85 border flex items-center justify-between text-xs font-black text-[#041d4a] ${
+                                                                                    onPlayBookItem ? 'cursor-pointer hover:bg-sky-50 active:scale-[0.99] transition-all' : ''
+                                                                                } ${isPlayingItem ? 'border-[#0284c7] ring-2 ring-[#38bdf8]' : 'border-[#0284c7]'}`}
                                                                             >
-                                                                                <span>{item.book}</span>
+                                                                                <span className="flex items-center gap-1.5">
+                                                                                    {onPlayBookItem && (
+                                                                                        <i className={`pi ${isPlayingItem ? 'pi-volume-up' : 'pi-play-circle'} text-sm text-[#0284c7]`}></i>
+                                                                                    )}
+                                                                                    <span>{item.book}</span>
+                                                                                </span>
                                                                                 {item.time && (
                                                                                     <span className="px-1.5 py-0.5 rounded bg-[#041d4a] text-cyan-200">
                                                                                         {item.time}
                                                                                     </span>
                                                                                 )}
                                                                             </div>
-                                                                        ))
+                                                                            );
+                                                                        })
                                                                     ) : (
                                                                         <div className="text-center text-xs font-bold text-[#041d4a]/60 py-2">
                                                                             No Morning Readings
@@ -3196,19 +3341,31 @@ const ReadingPlanStudentView = () => {
                                                                 </div>
                                                                 <div className="grid grid-cols-1 gap-1.5">
                                                                     {eveningItems.length > 0 ? (
-                                                                        eveningItems.map((item, i) => (
+                                                                        eveningItems.map((item, i) => {
+                                                                            const isPlayingItem = Boolean(activePlayingBook && activePlayingBook === item.book);
+                                                                            return (
                                                                             <div
                                                                                 key={i}
-                                                                                className="p-2 rounded-xl bg-white/85 border border-[#db2777] flex items-center justify-between text-xs font-black text-[#1e1b4b]"
+                                                                                onClick={() => onPlayBookItem && onPlayBookItem({ book: item.book, period: 'evening', time: item.time, dayNum: selectedDayNum })}
+                                                                                title={onPlayBookItem ? `Click to play audio: ${item.book}` : item.book}
+                                                                                className={`p-2 rounded-xl bg-white/85 border flex items-center justify-between text-xs font-black text-[#1e1b4b] ${
+                                                                                    onPlayBookItem ? 'cursor-pointer hover:bg-fuchsia-50 active:scale-[0.99] transition-all' : ''
+                                                                                } ${isPlayingItem ? 'border-[#9333ea] ring-2 ring-[#d946ef]' : 'border-[#db2777]'}`}
                                                                             >
-                                                                                <span>{item.book}</span>
+                                                                                <span className="flex items-center gap-1.5">
+                                                                                    {onPlayBookItem && (
+                                                                                        <i className={`pi ${isPlayingItem ? 'pi-volume-up' : 'pi-play-circle'} text-sm text-[#7e22ce]`}></i>
+                                                                                    )}
+                                                                                    <span>{item.book}</span>
+                                                                                </span>
                                                                                 {item.time && (
                                                                                     <span className="px-1.5 py-0.5 rounded bg-[#1e1b4b] text-pink-200">
                                                                                         {item.time}
                                                                                     </span>
                                                                                 )}
                                                                             </div>
-                                                                        ))
+                                                                            );
+                                                                        })
                                                                     ) : (
                                                                         <div className="text-center text-xs font-bold text-[#041d4a]/60 py-2">
                                                                             No Evening Readings
@@ -3258,7 +3415,7 @@ const ReadingPlanStudentView = () => {
                                             <div className="sm:w-[54px] shrink-0 rounded-[24px] rllt-pillar-box p-2 flex items-center justify-center relative overflow-hidden">
                                                 {/* Subtle Diagonal Theme Glow Slash at Bottom matching Reference */}
                                                 <div
-                                                    className="hidden sm:block pointer-events-none absolute bottom-3 -left-2 w-20 h-[3px] -rotate-[38deg]"
+                                                    className="pointer-events-none hidden sm:block absolute bottom-3 -left-2 w-20 h-[3px] -rotate-[38deg]"
                                                     style={{
                                                         background: `linear-gradient(90deg, transparent 0%, ${defaultBlueOrb.brightRim} 50%, transparent 100%)`,
                                                         boxShadow: `0 0 10px ${defaultBlueOrb.midNeon}`
