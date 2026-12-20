@@ -87,7 +87,7 @@ const InstantBookTooltip = ({ targetSelector = '.book-tooltip-item' }) => {
                 transform: isBottom ? 'translate(-50%, 0%)' : 'translate(-50%, -100%)'
             }}
         >
-            <div className="relative bg-[#6195df] text-white font-bold text-[16px] leading-[1.45] text-left px-4 py-2.5 rounded-md shadow-[0_6px_18px_rgba(0,0,0,0.28)] min-w-[190px] max-w-[400px]">
+            <div className="relative bg-[#6195df] text-white font-bold text-[13px] leading-[1.45] text-left px-3.5 py-2 rounded-md shadow-[0_6px_18px_rgba(0,0,0,0.28)] min-w-[160px] max-w-[340px]">
                 {tip.text.split('\n').map((line, idx) => {
                     const artMatch = line.match(/^(ART)(\s+.*)?$/i);
                     if (artMatch) {
