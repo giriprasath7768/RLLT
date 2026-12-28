@@ -52,7 +52,12 @@ const Login = () => {
             else navigate('/dashboard');
 
         } catch (err) {
-            setError('Login failed. Please check your credentials.');
+            const detail = err.response?.data?.detail;
+            if (detail === 'Inactive user') {
+                setError('Your account is currently inactive. Please contact your administrator to activate it.');
+            } else {
+                setError(typeof detail === 'string' ? detail : 'Login failed. Please check your credentials.');
+            }
         }
     };
 
@@ -136,7 +141,6 @@ const Login = () => {
                         <Button
                             type="submit"
                             label="LOGIN"
-                            onClick={handleLogin}
                             className="w-full bg-[#cca673] hover:bg-[#b08c5c] text-[#121c27] font-bold tracking-[0.15em] py-3.5 rounded-lg transition-all duration-300 shadow-[0_0_15px_rgba(204,166,115,0.4)] hover:shadow-[0_0_20px_rgba(204,166,115,0.6)] border-none"
                         />
                         <div className="mt-4 w-full text-center">

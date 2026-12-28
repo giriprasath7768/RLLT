@@ -33,7 +33,7 @@ export default function ManageStudents() {
         gender: '',
         category: '',
         stage: '',
-        is_active: false
+        is_active: true
     };
 
     const [students, setStudents] = useState([]);
@@ -707,6 +707,14 @@ export default function ManageStudents() {
                         <div className="field mb-4">
                             <label htmlFor="address" className="font-semibold block mb-1 text-sm text-gray-700">Address</label>
                             <InputTextarea id="address" value={student.address} onChange={(e) => onInputChange(e, 'address')} rows={3} autoResize />
+                        </div>
+
+                        <div className="field mb-4 flex items-center gap-3">
+                            <label htmlFor="is_active" className="font-semibold text-sm text-gray-700 mb-0">Account Status (Active)</label>
+                            <InputSwitch id="is_active" checked={student.is_active} onChange={(e) => setStudent({ ...student, is_active: e.value })} />
+                            <span className={`text-xs font-bold ${student.is_active ? 'text-green-600' : 'text-gray-500'}`}>
+                                {student.is_active ? 'Active' : 'Inactive'}
+                            </span>
                         </div>
 
                         <div className="flex justify-end gap-3 mt-8 border-t border-gray-100 pt-4">

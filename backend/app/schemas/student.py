@@ -15,7 +15,7 @@ class StudentBase(BaseModel):
 
 class StudentCreate(StudentBase):
     email: EmailStr
-    is_active: Optional[bool] = False
+    is_active: Optional[bool] = True
 
 class AutoGroupPayload(BaseModel):
     student_ids: list[UUID]
