@@ -106,9 +106,71 @@ async def get_students(db: AsyncSession = Depends(get_db), current_user: User = 
     
     return response_list
 
+async def _serialize_student(db: AsyncSession, user_obj: User) -> dict:
+    """Safely serialize a User ORM instance into a StudentResponse-compatible dict
+    without triggering synchronous lazy-loads on async relationships (e.g. touch_counts)."""
+    from app.db.models import StudentTouchCount
+
+    loc_name = None
+    loc_country = None
+    adm_name = None
+    grp_name = None
+
+    if user_obj.location_id:
+        loc_res = await db.execute(select(Location).where(Location.id == user_obj.location_id))
+        loc = loc_res.scalar_one_or_none()
+        if loc:
+            loc_name = loc.city
+            loc_country = loc.country
+        adm_res = await db.execute(select(Admin).where(Admin.location_id == user_obj.location_id))
+        adm = adm_res.scalars().first()
+        if adm:
+            adm_name = adm.name
+
+    if user_obj.group_id:
+        grp_res = await db.execute(select(StudentGroup).where(StudentGroup.id == user_obj.group_id))
+        grp = grp_res.scalar_one_or_none()
+        if grp:
+            grp_name = grp.name
+
+    tc_res = await db.execute(select(StudentTouchCount).where(StudentTouchCount.user_id == user_obj.id))
+    tc = tc_res.scalars().first()
+
+    return {
+        "id": user_obj.id,
+        "email": user_obj.email,
+        "name": user_obj.name,
+        "mobile_number": user_obj.mobile_number,
+        "address": user_obj.address,
+        "dob": user_obj.dob,
+        "gender": user_obj.gender,
+        "category": user_obj.category,
+        "stage": user_obj.stage,
+        "enrollment_number": user_obj.enrollment_number,
+        "is_active": user_obj.is_active,
+        "role": user_obj.role.value if hasattr(user_obj.role, "value") else str(user_obj.role),
+        "assessment_status": user_obj.assessment_status,
+        "assessment_marks": user_obj.assessment_marks,
+        "activation_email_sent": user_obj.activation_email_sent,
+        "created_at": user_obj.created_at,
+        "location_id": user_obj.location_id,
+        "location_name": loc_name,
+        "country": loc_country,
+        "admin_name": adm_name,
+        "group_name": grp_name,
+        "touch_counts": {
+            "transformation": tc.transformation_touches or 0,
+            "team_transformation": tc.team_transformation_touches or 0,
+            "klt_reading_plan": tc.klt_reading_plan_touches or 0,
+            "word_editor": tc.word_editor_touches or 0,
+        } if tc else None,
+    }
+
+
 @router.post("/", response_model=StudentResponse, status_code=status.HTTP_201_CREATED)
 async def create_student(student_in: StudentCreate, db: AsyncSession = Depends(get_db), current_user: User = Depends(verify_admin_or_higher)):
-    result = await db.execute(select(User).where(User.email == student_in.email))
+    clean_email = student_in.email.strip().lower()
+    result = await db.execute(select(User).where(func.lower(User.email) == clean_email))
     if result.scalars().first():
         raise HTTPException(status_code=400, detail="User with this email already exists")
     
@@ -129,18 +191,17 @@ async def create_student(student_in: StudentCreate, db: AsyncSession = Depends(g
                 assigned_location_id = admin.location_id
 
     import uuid
-    enrollment = student_in.enrollment_number or f"ACR-{uuid.uuid4().hex[:8].upper()}"
+    enrollment = (student_in.enrollment_number or "").strip() or f"ACR-{uuid.uuid4().hex[:8].upper()}"
     
     # Auto generate strong password directly upon creation
-    import secrets
     raw_password = secrets.token_hex(4)
     
     new_user = User(
-        email=student_in.email,
+        email=clean_email,
         hashed_password=get_password_hash(raw_password),
         role=UserRole.student,
         is_active=student_in.is_active,
-        name=student_in.name,
+        name=student_in.name.strip(),
         address=student_in.address,
         mobile_number=student_in.mobile_number,
         dob=student_in.dob,
@@ -149,21 +210,26 @@ async def create_student(student_in: StudentCreate, db: AsyncSession = Depends(g
         stage=student_in.stage,
         enrollment_number=enrollment,
         location_id=assigned_location_id,
-        activation_email_sent=True  # Mark it sent since we send it below!
+        activation_email_sent=False
     )
     db.add(new_user)
     await db.commit()
     await db.refresh(new_user)
 
-    # Dispatch via generic SMTP synchronously for error capture trace (standard config like Leader/Admin changes)
-    print(f"\n--- ATTEMPTING SMTP DISPATCH TO STUDENT: {student_in.email} ---")
-    mail_sent = send_student_activation_email(student_in.email, student_in.name, enrollment, raw_password)
-    if not mail_sent:
-        print(f"!!! CRITICAL: Failed to dispatch SMTP Email to {student_in.email}. !!!\n")
-    else:
+    # Dispatch SMTP in a worker thread so the async event loop is not blocked
+    print(f"\n--- ATTEMPTING SMTP DISPATCH TO STUDENT: {clean_email} ---")
+    mail_sent = await asyncio.to_thread(
+        send_student_activation_email, clean_email, new_user.name, enrollment, raw_password
+    )
+    if mail_sent:
+        new_user.activation_email_sent = True
+        await db.commit()
+        await db.refresh(new_user)
         print(f"--- SUCCESS: Dispatched Student Email successfully via SMTP! ---\n")
+    else:
+        print(f"!!! CRITICAL: Failed to dispatch SMTP Email to {clean_email}. !!!\n")
 
-    return new_user
+    return await _serialize_student(db, new_user)
 
 @router.put("/{student_id}", response_model=StudentResponse)
 async def update_student(student_id: UUID, student_in: StudentUpdate, db: AsyncSession = Depends(get_db), current_user: User = Depends(verify_admin_or_higher)):
@@ -178,7 +244,7 @@ async def update_student(student_id: UUID, student_in: StudentUpdate, db: AsyncS
         
     await db.commit()
     await db.refresh(user)
-    return user
+    return await _serialize_student(db, user)
 
 _touch_logs_initialized = False
 
@@ -973,20 +1039,26 @@ async def activate_student(student_id: UUID, activation: StudentActivation, back
          raise HTTPException(status_code=404, detail="Student not found")
          
     user.is_active = activation.is_active
-    
-    # Trigger SES Email on first time activation
-    if activation.is_active and not user.activation_email_sent:
-        import secrets
+    temp_password = None
+    should_send_email = bool(activation.is_active and not user.activation_email_sent)
+
+    if should_send_email:
         temp_password = secrets.token_hex(4)
         user.hashed_password = get_password_hash(temp_password)
-        user.activation_email_sent = True
-        
-        # Fire background task string matching AWS SES setup logic requirements
-        background_tasks.add_task(send_student_activation_email, user.email, user.name, user.enrollment_number, temp_password)
 
     await db.commit()
     await db.refresh(user)
-    return user
+
+    if should_send_email and temp_password:
+        mail_sent = await asyncio.to_thread(
+            send_student_activation_email, user.email, user.name or user.email, user.enrollment_number or "", temp_password
+        )
+        if mail_sent:
+            user.activation_email_sent = True
+            await db.commit()
+            await db.refresh(user)
+
+    return await _serialize_student(db, user)
 
 @router.post("/bulk-activate", response_model=dict)
 async def bulk_activate_students(payload: BulkActivatePayload, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db), current_user: User = Depends(verify_admin_or_higher)):
@@ -1042,7 +1114,7 @@ async def submit_assessment(payload: AssessmentSubmissionPayload, current_user: 
     current_user.assessment_marks = total_marks
     await db.commit()
     await db.refresh(current_user)
-    return current_user
+    return await _serialize_student(db, current_user)
 
 @router.put("/{student_id}/approve-assessment", response_model=StudentResponse)
 async def approve_student_assessment(student_id: UUID, approve: bool = True, db: AsyncSession = Depends(get_db), current_user: User = Depends(verify_admin_or_higher)):
@@ -1054,7 +1126,7 @@ async def approve_student_assessment(student_id: UUID, approve: bool = True, db:
     user.assessment_status = "approved" if approve else "under_review"
     await db.commit()
     await db.refresh(user)
-    return user
+    return await _serialize_student(db, user)
 
 @router.post("/bulk-approve-assessment", response_model=dict)
 async def bulk_approve_assessments(payload: BulkApprovePayload, db: AsyncSession = Depends(get_db), current_user: User = Depends(verify_admin_or_higher)):
@@ -1269,11 +1341,17 @@ async def get_student_groups(db: AsyncSession = Depends(get_db), current_user: U
     result = await db.execute(query)
     groups = result.scalars().all()
     
+    serialized_groups = []
     for g in groups:
+        members_list = []
         for m in g.members:
-            m.location_name = None
-            m.admin_name = None
-            if hasattr(m.role, 'value'):
-                m.role = m.role.value
+            members_list.append(await _serialize_student(db, m))
+        serialized_groups.append({
+            "id": g.id,
+            "name": g.name,
+            "location_id": g.location_id,
+            "created_at": g.created_at,
+            "members": members_list,
+        })
             
-    return groups
+    return serialized_groups

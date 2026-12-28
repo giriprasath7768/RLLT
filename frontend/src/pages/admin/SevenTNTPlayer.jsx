@@ -617,7 +617,7 @@ const SevenTNTPlayer = () => {
 
                 {/* Front Face: Main Player */}
                 <div
-                    className="w-full bg-[#12182b] flex flex-col shadow-2xl relative border-[5px] border-[#1a2234] rounded-none sm:rounded-lg overflow-hidden"
+                    className="w-full bg-[#12182b] flex flex-col shadow-2xl relative border-[5px] border-[#1a2234] rounded-[24px] overflow-hidden"
                     style={{
                         backfaceVisibility: 'hidden',
                         transformOrigin: `50% 50% -${tz}px`,
@@ -723,7 +723,7 @@ const SevenTNTPlayer = () => {
 
                     {/* Audio Player Controls */}
                     <div
-                        className={`px-3 mx-1 mb-1 mt-0 h-[39px] rounded-[4px] border-[5px] flex flex-col justify-center relative z-10 transition-colors duration-300 shadow-inner`}
+                        className={`px-4 mx-1 mb-1 mt-0 h-[39px] rounded-full border-[5px] flex flex-col justify-center relative z-10 transition-colors duration-300 shadow-inner`}
                         style={{
                             backgroundColor: playerBgColor,
                             borderColor: playerBorderColor
@@ -837,7 +837,7 @@ const SevenTNTPlayer = () => {
 
                 {/* Back Face: Video Player */}
                 <div
-                    className="absolute inset-0 w-full bg-[#1a2234] border border-gray-800 shadow-2xl rounded-none sm:rounded-lg flex flex-col overflow-hidden"
+                    className="absolute inset-0 w-full bg-[#1a2234] border border-gray-800 shadow-2xl rounded-[24px] flex flex-col overflow-hidden"
                     style={{
                         backfaceVisibility: 'hidden',
                         transformOrigin: `50% 50% -210px`,

@@ -42,6 +42,7 @@ export default function ManageStudents() {
     const [student, setStudent] = useState(emptyStudent);
     const [selectedStudents, setSelectedStudents] = useState(null);
     const [submitted, setSubmitted] = useState(false);
+    const [saving, setSaving] = useState(false);
     const [globalFilter, setGlobalFilter] = useState(null);
     const [bulkToggle, setBulkToggle] = useState(false);
 
@@ -142,8 +143,10 @@ export default function ManageStudents() {
 
     const saveStudent = () => {
         setSubmitted(true);
-        if (student.name && student.email) {
-            let _student = { ...student };
+        const trimmedName = (student.name || '').trim();
+        const trimmedEmail = (student.email || '').trim();
+        if (trimmedName && trimmedEmail) {
+            let _student = { ...student, name: trimmedName, email: trimmedEmail };
 
             // Format Date for API submission
             if (_student.dob && _student.dob instanceof Date) {
@@ -164,19 +167,28 @@ export default function ManageStudents() {
                 toast.current.show({ severity: 'error', summary: 'Error', detail: errorDetail, life: 4000 });
             };
 
+            setSaving(true);
             if (student.id) {
                 StudentService.updateStudent(_student.id, _student).then(() => {
                     toast.current.show({ severity: 'success', summary: 'Successful', detail: 'Student Updated', life: 3000 });
+                    setStudentDialog(false);
+                    setStudent(emptyStudent);
                     loadData();
-                }).catch(err => handleError(err, 'Failed to update'));
+                }).catch(err => handleError(err, 'Failed to update'))
+                  .finally(() => setSaving(false));
             } else {
-                StudentService.createStudent(_student).then(() => {
-                    toast.current.show({ severity: 'success', summary: 'Successful', detail: 'Student Created.', life: 3000 });
+                StudentService.createStudent(_student).then((res) => {
+                    if (res && res.activation_email_sent === false) {
+                        toast.current.show({ severity: 'warn', summary: 'Student Created', detail: 'Student registered, but credentials email could not be sent. Activate later to retry.', life: 5000 });
+                    } else {
+                        toast.current.show({ severity: 'success', summary: 'Successful', detail: 'Student registered and credentials sent to email.', life: 4000 });
+                    }
+                    setStudentDialog(false);
+                    setStudent(emptyStudent);
                     loadData();
-                }).catch(err => handleError(err, 'Failed to create'));
+                }).catch(err => handleError(err, 'Failed to create'))
+                  .finally(() => setSaving(false));
             }
-            setStudentDialog(false);
-            setStudent(emptyStudent);
         }
     };
 
@@ -698,8 +710,8 @@ export default function ManageStudents() {
                         </div>
 
                         <div className="flex justify-end gap-3 mt-8 border-t border-gray-100 pt-4">
-                            <Button label="Cancel" icon="pi pi-times" outlined onClick={hideDialog} className="w-auto px-4" />
-                            <Button label="Save" icon="pi pi-check" onClick={saveStudent} className="w-auto px-4" />
+                            <Button label="Cancel" icon="pi pi-times" outlined onClick={hideDialog} disabled={saving} className="w-auto px-4" />
+                            <Button label={saving ? 'Saving...' : 'Save'} icon="pi pi-check" loading={saving} onClick={saveStudent} className="w-auto px-4" />
                         </div>
                     </div>
                 </div>

@@ -4,11 +4,11 @@ const API_URL = 'http://' + window.location.hostname + ':8000/api/students';
 
 export const StudentService = {
     getStudents() {
-        return axios.get(`${API_URL}?t=${new Date().getTime()}`, { withCredentials: true }).then(res => res.data);
+        return axios.get(`${API_URL}/?t=${new Date().getTime()}`, { withCredentials: true }).then(res => res.data);
     },
 
     createStudent(student) {
-        return axios.post(API_URL, student, { withCredentials: true }).then(res => res.data);
+        return axios.post(`${API_URL}/`, student, { withCredentials: true }).then(res => res.data);
     },
 
     updateStudent(id, student) {
@@ -53,10 +53,6 @@ export const StudentService = {
 
     manualGroupStudents(studentIds, groupName) {
         return axios.post(`${API_URL}/grouping/manual`, { student_ids: studentIds, group_name: groupName }, { withCredentials: true }).then(res => res.data);
-    },
-
-    ungroupStudents(studentIds) {
-        return axios.post(`${API_URL}/grouping/ungroup`, { student_ids: studentIds }, { withCredentials: true }).then(res => res.data);
     },
 
     ungroupStudents(studentIds) {

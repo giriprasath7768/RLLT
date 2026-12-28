@@ -589,14 +589,14 @@ const GlobalPDFPageOverridesSMT = () => (
             --scroll-w: min(92vw, 540px, calc((100vh - 115px) / 1.09));
             width: var(--scroll-w);
             animation:
-                bookIndexScrollAppear 0.45s ease-out both,
-                bookIndexScrollFloat 5.5s ease-in-out 4.2s infinite;
+                bookIndexScrollAppear 0.26s ease-out both,
+                bookIndexScrollFloat 5.5s ease-in-out 2.4s infinite;
             filter: drop-shadow(0 18px 28px rgba(45, 22, 6, 0.35));
         }
         .bookindex-scroll-paper-unroll {
             height: 0px;
             overflow: hidden;
-            animation: bookIndexScrollUnroll 3.7s cubic-bezier(0.22, 1, 0.36, 1) 0.35s forwards;
+            animation: bookIndexScrollUnroll 2.1s cubic-bezier(0.22, 1, 0.36, 1) 0.2s forwards;
             will-change: height;
         }
         .bookindex-print-line {
@@ -611,7 +611,7 @@ const GlobalPDFPageOverridesSMT = () => (
             opacity: 0;
             transform: scaleX(0);
             transform-origin: center;
-            animation: bookIndexPrintDivider 0.45s ease-out 5.45s forwards;
+            animation: bookIndexPrintDivider 0.26s ease-out 3.1s forwards;
         }
         .bookindex-scroll-cinzel {
             font-family: 'Cinzel', Georgia, serif;
@@ -2301,8 +2301,8 @@ const BookIndex = () => {
                                                     className="bookindex-scroll-cinzel bookindex-print-line font-black tracking-wide drop-shadow-[0_1px_0_rgba(255,244,214,0.65)]"
                                                     style={{
                                                         fontSize: 'calc(var(--scroll-w) * 0.032)',
-                                                        animationDelay: '4.15s',
-                                                        animationDuration: '0.7s'
+                                                        animationDelay: '2.35s',
+                                                        animationDuration: '0.4s'
                                                     }}
                                                 >
                                                     THE POWER OF GOD AND THE —
@@ -2310,8 +2310,8 @@ const BookIndex = () => {
                                                 <div
                                                     className="bookindex-scroll-cinzel bookindex-print-line font-black tracking-wider flex items-baseline justify-center drop-shadow-[0_1px_0_rgba(255,244,214,0.7)]"
                                                     style={{
-                                                        animationDelay: '4.85s',
-                                                        animationDuration: '0.65s'
+                                                        animationDelay: '2.75s',
+                                                        animationDuration: '0.37s'
                                                     }}
                                                 >
                                                     <span style={{ fontSize: 'calc(var(--scroll-w) * 0.05)' }}>W</span>
@@ -2323,11 +2323,11 @@ const BookIndex = () => {
                                             {/* 5 Wisdom Pillars (Printed One by One) */}
                                             <div className="flex flex-col items-center w-full gap-[3px]">
                                                 {[
-                                                    { text: 'Imagination', delay: '5.8s', dur: '0.55s' },
-                                                    { text: 'Scriptures to prayer', delay: '6.35s', dur: '0.65s' },
-                                                    { text: 'Daily growing in Godliness', delay: '7.0s', dur: '0.7s' },
-                                                    { text: 'Obedience to God in action', delay: '7.7s', dur: '0.7s' },
-                                                    { text: "Meditating on God's Character", delay: '8.4s', dur: '0.75s' }
+                                                    { text: 'Imagination', delay: '3.3s', dur: '0.32s' },
+                                                    { text: 'Scriptures to prayer', delay: '3.62s', dur: '0.37s' },
+                                                    { text: 'Daily growing in Godliness', delay: '3.99s', dur: '0.4s' },
+                                                    { text: 'Obedience to God in action', delay: '4.39s', dur: '0.4s' },
+                                                    { text: "Meditating on God's Character", delay: '4.79s', dur: '0.43s' }
                                                 ].map((item) => (
                                                     <div
                                                         key={item.text}
@@ -2359,25 +2359,25 @@ const BookIndex = () => {
                                                     className="bookindex-scroll-cinzel bookindex-print-line font-black tracking-widest text-[#2a1204] drop-shadow-[0_1px_0_rgba(255,244,214,0.65)]"
                                                     style={{
                                                         fontSize: 'calc(var(--scroll-w) * 0.04)',
-                                                        animationDelay: '9.2s',
-                                                        animationDuration: '0.65s'
+                                                        animationDelay: '5.25s',
+                                                        animationDuration: '0.37s'
                                                     }}
                                                 >
                                                     TRANSFORMATION
                                                 </div>
                                                 <div className="flex flex-wrap justify-center gap-x-3 gap-y-0.5 leading-tight">
                                                     {[
-                                                        { name: 'Family', delay: '9.85s' },
-                                                        { name: 'Finance', delay: '10.2s' },
-                                                        { name: 'Government', delay: '10.55s' },
-                                                        { name: 'Spirituality', delay: '10.95s' }
+                                                        { name: 'Family', delay: '5.62s' },
+                                                        { name: 'Finance', delay: '5.82s' },
+                                                        { name: 'Government', delay: '6.02s' },
+                                                        { name: 'Spirituality', delay: '6.24s' }
                                                     ].map((sp) => (
                                                         <span
                                                             key={sp.name}
                                                             className="bookindex-print-line inline-flex items-baseline"
                                                             style={{
                                                                 animationDelay: sp.delay,
-                                                                animationDuration: '0.38s'
+                                                                animationDuration: '0.22s'
                                                             }}
                                                         >
                                                             <span
@@ -2397,16 +2397,16 @@ const BookIndex = () => {
                                                 </div>
                                                 <div className="flex flex-wrap justify-center gap-x-3.5 gap-y-0.5 leading-tight">
                                                     {[
-                                                        { name: 'Talent', delay: '11.35s' },
-                                                        { name: 'Training', delay: '11.7s' },
-                                                        { name: 'Service', delay: '12.05s' }
+                                                        { name: 'Talent', delay: '6.46s' },
+                                                        { name: 'Training', delay: '6.68s' },
+                                                        { name: 'Service', delay: '6.9s' }
                                                     ].map((sp) => (
                                                         <span
                                                             key={sp.name}
                                                             className="bookindex-print-line inline-flex items-baseline"
                                                             style={{
                                                                 animationDelay: sp.delay,
-                                                                animationDuration: '0.38s'
+                                                                animationDuration: '0.22s'
                                                             }}
                                                         >
                                                             <span
@@ -2432,8 +2432,8 @@ const BookIndex = () => {
                                                     className="bookindex-scroll-times bookindex-print-line italic font-bold leading-tight text-[#2b1406] opacity-95"
                                                     style={{
                                                         fontSize: 'calc(var(--scroll-w) * 0.025)',
-                                                        animationDelay: '12.5s',
-                                                        animationDuration: '0.8s'
+                                                        animationDelay: '7.15s',
+                                                        animationDuration: '0.45s'
                                                     }}
                                                 >
                                                     I AM HERE TO DO GOD&apos;S WILL and DO WHAT IS
@@ -2442,8 +2442,8 @@ const BookIndex = () => {
                                                     className="bookindex-scroll-times bookindex-print-line italic font-bold leading-tight text-[#2b1406] opacity-95"
                                                     style={{
                                                         fontSize: 'calc(var(--scroll-w) * 0.025)',
-                                                        animationDelay: '13.3s',
-                                                        animationDuration: '0.75s'
+                                                        animationDelay: '7.6s',
+                                                        animationDuration: '0.43s'
                                                     }}
                                                 >
                                                     WRITTEN ABOUT ME IN THIS SCROLL
@@ -2522,7 +2522,7 @@ const BookIndex = () => {
 
                                 {/* Player UI */}
                                 <div
-                                    className="w-full h-[50px] border-[5px] shadow-[0_10px_30px_rgba(0,0,0,0.6)] flex items-center px-3.5 transition-all duration-300 rounded-[8px]"
+                                    className="w-full h-[50px] border-[5px] shadow-[0_10px_30px_rgba(0,0,0,0.6)] flex items-center px-5 transition-all duration-300 rounded-full"
                                     style={{ backgroundColor: playerBgColor, borderColor: playerBorderColor }}
                                 >
                                     {/* Left Side: Play Button */}

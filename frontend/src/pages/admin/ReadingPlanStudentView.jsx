@@ -1101,15 +1101,18 @@ const ReadingPlanStudentView = ({
         return cells;
     }, [daysInActiveMonth, activeYear, activeMonth, dateToChartDayMap, totalDays, activeCalendarDate, isViewingActiveDayMonth]);
 
-    // Format live clock as HH:MM:SS AM/PM
+    // Format live date & time as e.g. "14 December 2026" and "10:22 PM"
     const clockParts = useMemo(() => {
+        const titleMonths = [
+            'January', 'February', 'March', 'April', 'May', 'June',
+            'July', 'August', 'September', 'October', 'November', 'December'
+        ];
+        const dateStr = `${currentTime.getDate()} ${titleMonths[currentTime.getMonth()]} ${currentTime.getFullYear()}`;
         const rawH = currentTime.getHours();
         const h12 = rawH % 12 === 0 ? 12 : rawH % 12;
-        const hh = String(h12).padStart(2, '0');
         const mm = String(currentTime.getMinutes()).padStart(2, '0');
-        const ss = String(currentTime.getSeconds()).padStart(2, '0');
         const ampm = rawH >= 12 ? 'PM' : 'AM';
-        return { timeStr: `${hh}:${mm}:${ss}`, ampm };
+        return { dateStr, timeStr: `${h12}:${mm} ${ampm}` };
     }, [currentTime]);
 
     const baseRoute = userRole === 'student' ? '/dashboard/student' : '/admin';
@@ -1295,6 +1298,44 @@ const ReadingPlanStudentView = ({
                     transition: border-color 0.35s ease, box-shadow 0.35s ease;
                 }
 
+                /* Clean Sleek Metallic-Blue Outer Border for Embedded SHEMA Calendar View */
+                .rllt-embedded-border {
+                    background: linear-gradient(
+                        128deg,
+                        #8ec9fa 0%,
+                        #c8e5ff 20%,
+                        #eef8ff 42%,
+                        #add8fc 68%,
+                        #daf0ff 88%,
+                        #88c4f8 100%
+                    );
+                    border: 2.5px solid #0d47a1;
+                    box-shadow:
+                        0 0 0 1.5px rgba(14, 116, 214, 0.35),
+                        0 4px 14px rgba(4, 29, 74, 0.22),
+                        inset 0 0 0 2.5px #d4f0ff,
+                        inset 0 0 14px rgba(0, 160, 255, 0.28);
+                    transition: border-color 0.35s ease, box-shadow 0.35s ease;
+                }
+
+                .rllt-ice-window-embedded {
+                    background:
+                        linear-gradient(128deg,
+                            #92cafa 0%,
+                            #cbe6ff 18%,
+                            #f2f9ff 34%,
+                            #b3d9fc 52%,
+                            #e6f4ff 70%,
+                            #a2d0fb 86%,
+                            #cde8ff 100%
+                        );
+                    border: 1.5px solid #5bb3ff;
+                    box-shadow:
+                        inset 0 1.5px 6px rgba(255, 255, 255, 0.95),
+                        0 2px 8px rgba(4, 29, 74, 0.14);
+                    transition: border-color 0.35s ease, box-shadow 0.35s ease;
+                }
+
                 /* Central Ice-Blue Screen Cavity (ONLY inside the middle window, matching reference!) */
                 .rllt-ice-window {
                     background:
@@ -1359,11 +1400,26 @@ const ReadingPlanStudentView = ({
                         inset 0 -1.5px 2px rgba(59, 130, 246, 0.25);
                 }
 
+                .rllt-cal-cell-assigned {
+                    background: linear-gradient(180deg, var(--orb-mid, #00b4ff) 0%, var(--orb-dark, #005b9e) 100%);
+                    opacity: 0.86;
+                    box-shadow:
+                        0 2px 5px rgba(2, 10, 38, 0.38),
+                        inset 0 1px 2px var(--orb-pale, #c7efff);
+                    transition: background 0.35s ease, box-shadow 0.35s ease, transform 0.2s ease, opacity 0.2s ease;
+                }
+
+                .rllt-cal-cell-assigned:hover {
+                    opacity: 1;
+                    transform: scale(1.04);
+                }
+
                 .rllt-cal-cell-active {
                     background: linear-gradient(180deg, var(--orb-mid, #00b4ff) 0%, var(--orb-dark, #005b9e) 100%);
                     box-shadow:
+                        0 0 0 2.5px #ffffff,
                         0 0 14px rgba(var(--orb-glow-rgb, 0, 180, 255), 0.95),
-                        0 3px 6px rgba(2, 10, 38, 0.65),
+                        0 3px 6px rgba(2, 10, 38, 0.7),
                         inset 0 1.5px 3px var(--orb-pale, #c7efff),
                         inset 0 -2px 5px var(--orb-bright, #7cd8ff);
                     transition: background 0.35s ease, box-shadow 0.35s ease;
@@ -1476,9 +1532,13 @@ const ReadingPlanStudentView = ({
                     </p>
                 </div>
             ) : (
-                /* ==================== OUTER MIDNIGHT-BLUE NEON CHASSIS ==================== */
+                /* ==================== OUTER CHASSIS (Sleek Thin Blue Border in Embedded Mode) ==================== */
                 <div
-                    className="w-full max-w-[1060px] rounded-[34px] p-[9px] sm:p-[11px] rllt-outer-chassis relative my-2"
+                    className={`w-full max-w-[1060px] relative ${
+                        embeddedMode
+                            ? 'rounded-[24px] p-2 sm:p-2.5 rllt-embedded-border'
+                            : 'rounded-[34px] p-[9px] sm:p-[11px] rllt-outer-chassis my-2'
+                    }`}
                     style={{
                         '--frame-dark': defaultBlueOrb.darkRing,
                         '--frame-mid': defaultBlueOrb.midNeon,
@@ -1499,22 +1559,30 @@ const ReadingPlanStudentView = ({
                         '--orb-text': activeOrb.textColor
                     }}
                 >
-                    {/* Smooth Continuous Neon Edge Highlight Lines */}
-                    <div
-                        className="pointer-events-none absolute -top-[2px] left-12 right-12 h-[3px] opacity-90"
-                        style={{
-                            background: `linear-gradient(90deg, transparent 0%, ${defaultBlueOrb.paleEdge} 50%, transparent 100%)`
-                        }}
-                    ></div>
-                    <div
-                        className="pointer-events-none absolute -bottom-[2px] left-12 right-12 h-[3px] opacity-90"
-                        style={{
-                            background: `linear-gradient(90deg, transparent 0%, ${defaultBlueOrb.paleEdge} 50%, transparent 100%)`
-                        }}
-                    ></div>
+                    {/* Smooth Continuous Neon Edge Highlight Lines (standalone mode only) */}
+                    {!embeddedMode && (
+                        <>
+                            <div
+                                className="pointer-events-none absolute -top-[2px] left-12 right-12 h-[3px] opacity-90"
+                                style={{
+                                    background: `linear-gradient(90deg, transparent 0%, ${defaultBlueOrb.paleEdge} 50%, transparent 100%)`
+                                }}
+                            ></div>
+                            <div
+                                className="pointer-events-none absolute -bottom-[2px] left-12 right-12 h-[3px] opacity-90"
+                                style={{
+                                    background: `linear-gradient(90deg, transparent 0%, ${defaultBlueOrb.paleEdge} 50%, transparent 100%)`
+                                }}
+                            ></div>
+                        </>
+                    )}
 
-                    {/* Inner Dark Chrome-Blue Neon Shell */}
-                    <div className="w-full rounded-[24px] p-2 sm:p-2.5 rllt-inner-neon-shell relative">
+                    {/* Inner Shell (Single Clean Border in Embedded Mode, Double Neon Shell in Standalone) */}
+                    <div
+                        className={`w-full relative ${
+                            embeddedMode ? '' : 'rounded-[24px] p-2 sm:p-2.5 rllt-inner-neon-shell'
+                        }`}
+                    >
                         {/* ==================== TOP HEADER BAR (Dark Midnight-Blue Zone) ==================== */}
                         <div className="relative z-20 flex flex-wrap items-center justify-between gap-2 mb-2.5">
                             {/* Left Parallel-Slanted Glossy Header Bar matching Reference */}
@@ -1937,7 +2005,9 @@ const ReadingPlanStudentView = ({
 
                             {/* 2. INNER ICE-BLUE SCREEN CAVITY (Calendar + Hexagonal Clock + ART Tab + Schedule Card + DONE + Right MDL Pillar) */}
                             <div
-                                className={`flex-1 rounded-[24px] rllt-ice-window relative ${
+                                className={`flex-1 rounded-[20px] ${
+                                    embeddedMode ? 'rllt-ice-window-embedded' : 'rllt-ice-window'
+                                } relative ${
                                     consoleViewMode === 'seminar' ? 'p-0 overflow-hidden' : 'p-2.5 sm:p-3 overflow-visible'
                                 }`}
                             >
@@ -2263,38 +2333,12 @@ const ReadingPlanStudentView = ({
                                                     />
                                                 </svg>
 
-                                                <div className="relative z-10 w-13 h-13 sm:w-[56px] sm:h-[56px] rounded-full bg-[#000614] rllt-clock-dial flex items-center justify-center shrink-0">
-                                                    {Array.from({ length: 12 }, (_, i) => (
-                                                        <span
-                                                            key={i}
-                                                            className="absolute w-[1.5px] h-1.5 bg-cyan-200/90"
-                                                            style={{
-                                                                transform: `rotate(${i * 30}deg) translateY(-21px)`
-                                                            }}
-                                                        />
-                                                    ))}
-                                                    <div className="w-2 h-2 rounded-full bg-white shadow-[0_0_8px_#00ffff] z-10"></div>
-                                                    <div className="absolute w-[2.5px] h-4 bg-white top-3 left-1/2 -translate-x-1/2 origin-bottom rounded shadow-[0_0_8px_#00ffff]"></div>
-                                                    <div className="absolute w-4 h-[2.5px] bg-cyan-100 top-1/2 left-1/2 origin-left rotate-[22deg] rounded shadow-[0_0_8px_#00ffff]"></div>
-                                                </div>
-
-                                                <div className="relative z-10 flex-1 flex items-baseline justify-center gap-2 sm:gap-2.5">
-                                                    <span
-                                                        className="rllt-digital-clock text-xl sm:text-[32px] font-black text-white tracking-wider leading-none"
-                                                        style={{
-                                                            textShadow:
-                                                                '0 0 8px #ffffff, 0 0 18px #00d9ff, 0 0 28px #0055ff'
-                                                        }}
-                                                    >
-                                                        {clockParts.timeStr}
+                                                <div className="relative z-10 flex-1 flex flex-wrap items-center justify-center gap-x-3 sm:gap-x-4 gap-y-0.5 text-center">
+                                                    <span className="text-sm sm:text-[22px] font-bold text-white tracking-wide leading-none whitespace-nowrap">
+                                                        {clockParts.dateStr}
                                                     </span>
-                                                    <span
-                                                        className="text-sm sm:text-[19px] font-black text-[#00ffd5] uppercase tracking-wider"
-                                                        style={{
-                                                            textShadow: '0 0 14px rgba(0, 255, 213, 0.95)'
-                                                        }}
-                                                    >
-                                                        {clockParts.ampm}
+                                                    <span className="text-sm sm:text-[22px] font-bold text-white tracking-wide leading-none whitespace-nowrap">
+                                                        {clockParts.timeStr}
                                                     </span>
                                                 </div>
                                             </div>
@@ -2748,38 +2792,12 @@ const ReadingPlanStudentView = ({
                                                             />
                                                         </svg>
 
-                                                        <div className="relative z-10 w-13 h-13 sm:w-[56px] sm:h-[56px] rounded-full bg-[#000614] rllt-clock-dial flex items-center justify-center shrink-0">
-                                                            {Array.from({ length: 12 }, (_, i) => (
-                                                                <span
-                                                                    key={i}
-                                                                    className="absolute w-[1.5px] h-1.5 bg-cyan-200/90"
-                                                                    style={{
-                                                                        transform: `rotate(${i * 30}deg) translateY(-21px)`
-                                                                    }}
-                                                                />
-                                                            ))}
-                                                            <div className="w-2 h-2 rounded-full bg-white shadow-[0_0_8px_#00ffff] z-10"></div>
-                                                            <div className="absolute w-[2.5px] h-4 bg-white top-3 left-1/2 -translate-x-1/2 origin-bottom rounded shadow-[0_0_8px_#00ffff]"></div>
-                                                            <div className="absolute w-4 h-[2.5px] bg-cyan-100 top-1/2 left-1/2 origin-left rotate-[22deg] rounded shadow-[0_0_8px_#00ffff]"></div>
-                                                        </div>
-
-                                                        <div className="relative z-10 flex-1 flex items-baseline justify-center gap-2 sm:gap-2.5">
-                                                            <span
-                                                                className="rllt-digital-clock text-xl sm:text-[32px] font-black text-white tracking-wider leading-none"
-                                                                style={{
-                                                                    textShadow:
-                                                                        '0 0 8px #ffffff, 0 0 18px #00d9ff, 0 0 28px #0055ff'
-                                                                }}
-                                                            >
-                                                                {clockParts.timeStr}
+                                                        <div className="relative z-10 flex-1 flex flex-wrap items-center justify-center gap-x-3 sm:gap-x-4 gap-y-0.5 text-center">
+                                                            <span className="text-sm sm:text-[22px] font-bold text-white tracking-wide leading-none whitespace-nowrap">
+                                                                {clockParts.dateStr}
                                                             </span>
-                                                            <span
-                                                                className="text-sm sm:text-[19px] font-black text-[#00ffd5] uppercase tracking-wider"
-                                                                style={{
-                                                                    textShadow: '0 0 14px rgba(0, 255, 213, 0.95)'
-                                                                }}
-                                                            >
-                                                                {clockParts.ampm}
+                                                            <span className="text-sm sm:text-[22px] font-bold text-white tracking-wide leading-none whitespace-nowrap">
+                                                                {clockParts.timeStr}
                                                             </span>
                                                         </div>
                                                     </div>
@@ -2879,7 +2897,7 @@ const ReadingPlanStudentView = ({
                                             </div>
 
                                             {/* 7 Weekday Header Pills (SUN .. SAT) in Glossy 3D Tray */}
-                                            <div className="grid grid-cols-7 gap-1.5 mb-2 p-1 rounded-xl bg-gradient-to-b from-[#c4e2ff] to-[#80baff] border-2 border-[#3b82f6] shadow-[0_3px_8px_rgba(3,30,88,0.38),inset_0_1.5px_2px_rgba(255,255,255,0.95)]">
+                                            <div className="grid grid-cols-7 gap-1.5 mb-2 p-1 rounded-xl bg-gradient-to-b from-[#c4e2ff] to-[#80baff] border border-[#5da8f5] shadow-[0_2px_6px_rgba(3,30,88,0.22),inset_0_1px_2px_rgba(255,255,255,0.95)]">
                                                 {WEEKDAY_LABELS.map((wd, idx) => {
                                                     const isActiveWd = idx === activeWeekdayIdx;
                                                     return (
@@ -2906,7 +2924,7 @@ const ReadingPlanStudentView = ({
                                             </div>
 
                                             {/* Calendar Days Grid inside Soft Beveled Frame */}
-                                            <div className="p-2 rounded-2xl bg-[#dff0ff]/70 border-2 border-[#6cb8ff] shadow-[inset_0_2px_6px_rgba(255,255,255,0.9),0_4px_10px_rgba(4,29,74,0.22)]">
+                                            <div className="p-2 rounded-2xl bg-[#eef6ff]/85 border border-[#93c5fd] shadow-[inset_0_1.5px_4px_rgba(255,255,255,0.95),0_3px_8px_rgba(4,29,74,0.16)]">
                                                 <div className="grid grid-cols-7 gap-1.5">
                                                     {calendarCells.map((cell, idx) => {
                                                         if (cell === null) {
@@ -2933,19 +2951,19 @@ const ReadingPlanStudentView = ({
                                                                 className={`h-9 sm:h-10 rounded-lg font-black text-base sm:text-xl flex items-center justify-center relative transition-all ${
                                                                     isSelected
                                                                         ? 'rllt-cal-cell-active scale-105 z-10 border cursor-pointer'
-                                                                        : isDone
-                                                                        ? 'bg-emerald-100 text-emerald-900 border-2 border-emerald-500 cursor-pointer hover:scale-105'
-                                                                        : isDayOne
-                                                                        ? 'bg-sky-200/95 text-[#041d4a] border-2 border-[#0284c7] cursor-pointer hover:scale-105 shadow-sm'
                                                                         : isChartDay
-                                                                        ? 'rllt-cal-cell text-[#041d4a] hover:bg-blue-200 border border-[#60a5fa]/75 cursor-pointer'
+                                                                        ? 'rllt-cal-cell-assigned border cursor-pointer'
                                                                         : 'rllt-cal-cell opacity-45 text-[#041d4a]/45 border border-white/60 cursor-default'
                                                                 }`}
                                                                 style={
-                                                                    isSelected
+                                                                    isSelected || isChartDay
                                                                         ? {
                                                                               borderColor: activeOrb.paleEdge,
-                                                                              color: activeOrb.color === '#fafa33' ? '#1c1917' : '#ffffff'
+                                                                              color: activeOrb.color === '#fafa33' ? '#1c1917' : '#ffffff',
+                                                                              textShadow:
+                                                                                  activeOrb.color === '#fafa33'
+                                                                                      ? 'none'
+                                                                                      : '0 1px 2px rgba(0, 0, 0, 0.35)'
                                                                           }
                                                                         : undefined
                                                                 }
@@ -2954,11 +2972,9 @@ const ReadingPlanStudentView = ({
                                                                 {isDone && (
                                                                     <span
                                                                         className={`absolute top-0.5 right-0.5 text-[9px] font-black leading-none ${
-                                                                            isSelected
-                                                                                ? activeOrb.color === '#fafa33'
-                                                                                    ? 'text-emerald-900'
-                                                                                    : 'text-emerald-200'
-                                                                                : 'text-emerald-600'
+                                                                            activeOrb.color === '#fafa33'
+                                                                                ? 'text-emerald-900'
+                                                                                : 'text-emerald-200'
                                                                         }`}
                                                                     >
                                                                         ✓
@@ -3023,40 +3039,13 @@ const ReadingPlanStudentView = ({
                                                 />
                                             </svg>
 
-                                            {/* Glowing Neon Analog Clock Icon with 12 Crisp Hour Ticks */}
-                                            <div className="relative z-10 w-13 h-13 sm:w-[58px] sm:h-[58px] rounded-full bg-[#000614] rllt-clock-dial flex items-center justify-center shrink-0">
-                                                {Array.from({ length: 12 }, (_, i) => (
-                                                    <span
-                                                        key={i}
-                                                        className="absolute w-[1.5px] h-1.5 bg-cyan-200/90"
-                                                        style={{
-                                                            transform: `rotate(${i * 30}deg) translateY(-22px)`
-                                                        }}
-                                                    />
-                                                ))}
-                                                <div className="w-2 h-2 rounded-full bg-white shadow-[0_0_8px_#00ffff] z-10"></div>
-                                                <div className="absolute w-[2px] h-4 bg-white top-3 left-1/2 -translate-x-1/2 origin-bottom rounded shadow-[0_0_8px_#00ffff]"></div>
-                                                <div className="absolute w-4 h-[2px] bg-cyan-100 top-1/2 left-1/2 origin-left rotate-[22deg] rounded shadow-[0_0_8px_#00ffff]"></div>
-                                            </div>
-
-                                            {/* 7-Segment Style Digital Time Readout */}
-                                            <div className="relative z-10 flex-1 flex items-baseline justify-center gap-2 sm:gap-2.5">
-                                                <span
-                                                    className="rllt-digital-clock text-xl sm:text-[34px] font-black text-white tracking-wider leading-none"
-                                                    style={{
-                                                        textShadow:
-                                                            '0 0 8px #ffffff, 0 0 18px #00d9ff, 0 0 28px #0055ff'
-                                                    }}
-                                                >
-                                                    {clockParts.timeStr}
+                                            {/* Current Date & Time Readout (Clean Text, No Clock Icon or Glow) */}
+                                            <div className="relative z-10 flex-1 flex flex-wrap items-center justify-center gap-x-3 sm:gap-x-4 gap-y-0.5 text-center">
+                                                <span className="text-sm sm:text-[23px] font-bold text-white tracking-wide leading-none whitespace-nowrap">
+                                                    {clockParts.dateStr}
                                                 </span>
-                                                <span
-                                                    className="text-sm sm:text-[20px] font-black text-[#00ffd5] uppercase tracking-wider"
-                                                    style={{
-                                                        textShadow: '0 0 14px rgba(0, 255, 213, 0.95)'
-                                                    }}
-                                                >
-                                                    {clockParts.ampm}
+                                                <span className="text-sm sm:text-[23px] font-bold text-white tracking-wide leading-none whitespace-nowrap">
+                                                    {clockParts.timeStr}
                                                 </span>
                                             </div>
                                         </div>
@@ -3155,7 +3144,7 @@ const ReadingPlanStudentView = ({
                                                             <i className="pi pi-list text-base font-bold"></i>
                                                         </button>
                                                         <span
-                                                            className="text-xs sm:text-[13px] font-black text-cyan-200 tracking-widest uppercase"
+                                                            className="text-sm sm:text-lg font-black text-cyan-200 tracking-widest uppercase"
                                                             title={`${activeDayObj.chap} Chp • ${activeDayObj.verse} Ver`}
                                                         >
                                                             DAILY BREAD
@@ -3180,10 +3169,10 @@ const ReadingPlanStudentView = ({
                                                                     return (
                                                                         <div
                                                                             key={`m_hdr_${idx}`}
-                                                                            className="w-full h-8 sm:h-9 rounded-full rllt-day-pill border border-[#38bdf8] flex items-center justify-center gap-2 px-3 shadow shrink-0"
+                                                                            className="w-full h-9 sm:h-10 rounded-full rllt-day-pill border border-[#38bdf8] flex items-center justify-center gap-2 px-3 shadow shrink-0"
                                                                         >
-                                                                            <span className="text-lg leading-none">☀️</span>
-                                                                            <span className="font-black text-sm sm:text-base text-[#041d4a] tracking-wide">
+                                                                            <span className="text-lg sm:text-xl leading-none">☀️</span>
+                                                                            <span className="font-black text-base sm:text-xl text-[#041d4a] tracking-wide">
                                                                                 Morning
                                                                             </span>
                                                                         </div>
@@ -3194,14 +3183,14 @@ const ReadingPlanStudentView = ({
                                                                     return (
                                                                         <div
                                                                             key={`e_hdr_${idx}`}
-                                                                            className="w-full h-8 sm:h-9 rounded-full border-2 border-[#f0abfc] flex items-center justify-center gap-2 px-3 shadow-md shrink-0 mt-1"
+                                                                            className="w-full h-9 sm:h-10 rounded-full border-2 border-[#f0abfc] flex items-center justify-center gap-2 px-3 shadow-md shrink-0 mt-1"
                                                                             style={{
                                                                                 background:
                                                                                     'linear-gradient(180deg, #ffe4fb 0%, #f472e6 55%, #d946ef 100%)'
                                                                             }}
                                                                         >
-                                                                            <span className="text-base leading-none">🌙</span>
-                                                                            <span className="font-black text-sm sm:text-base text-[#041d4a] tracking-wide">
+                                                                            <span className="text-base sm:text-xl leading-none">🌙</span>
+                                                                            <span className="font-black text-base sm:text-xl text-[#041d4a] tracking-wide">
                                                                                 Evening
                                                                             </span>
                                                                         </div>
@@ -3230,7 +3219,7 @@ const ReadingPlanStudentView = ({
                                                                         }`}
                                                                     >
                                                                         {/* Left Serial Number Circle (1, 2, 3...) ONLY for reading items */}
-                                                                        <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full rllt-day-pill border flex items-center justify-center font-black text-[#041d4a] text-sm sm:text-base shrink-0 shadow transition-transform ${
+                                                                        <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full rllt-day-pill border flex items-center justify-center font-black text-[#041d4a] text-sm sm:text-lg shrink-0 shadow transition-transform ${
                                                                             onPlayBookItem ? 'group-hover:scale-105' : ''
                                                                         } ${isPlayingSlot ? 'border-[#0284c7] ring-2 ring-[#38bdf8]' : 'border-[#0284c7]'}`}>
                                                                             {slot.serialNum}
@@ -3238,7 +3227,7 @@ const ReadingPlanStudentView = ({
 
                                                                         {/* Right Reading Item Content */}
                                                                         <div
-                                                                            className={`flex-1 min-h-[32px] rounded-xl px-2.5 py-1 flex items-center justify-between gap-1.5 border shadow-sm min-w-0 transition-all ${
+                                                                            className={`flex-1 min-h-[36px] rounded-xl px-2.5 py-1 flex items-center justify-between gap-1.5 border shadow-sm min-w-0 transition-all ${
                                                                                 onPlayBookItem ? 'group-hover:brightness-95 group-active:scale-[0.99]' : ''
                                                                             } ${
                                                                                 slot.period === 'evening'
@@ -3252,7 +3241,7 @@ const ReadingPlanStudentView = ({
                                                                         >
                                                                             <span
                                                                                 title={onPlayBookItem ? `Click to play audio: ${slot.book}` : slot.book}
-                                                                                className="font-black text-xs sm:text-[13px] tracking-tight leading-tight flex items-center gap-1.5 min-w-0"
+                                                                                className="font-black text-base sm:text-xl tracking-tight leading-tight flex items-center gap-1.5 min-w-0"
                                                                             >
                                                                                 {onPlayBookItem && (
                                                                                     <i
@@ -3260,7 +3249,7 @@ const ReadingPlanStudentView = ({
                                                                                             isPlayingSlot
                                                                                                 ? 'pi-volume-up'
                                                                                                 : 'pi-play-circle'
-                                                                                        } text-sm shrink-0 ${
+                                                                                        } text-base sm:text-lg shrink-0 ${
                                                                                             slot.period === 'evening'
                                                                                                 ? 'text-[#7e22ce]'
                                                                                                 : 'text-[#0284c7]'
@@ -3271,7 +3260,7 @@ const ReadingPlanStudentView = ({
                                                                             </span>
                                                                             {slot.time && (
                                                                                 <span
-                                                                                    className={`text-[11px] font-black px-1.5 py-0.5 rounded shrink-0 ${
+                                                                                    className={`text-xs sm:text-sm font-black px-1.5 py-0.5 rounded shrink-0 ${
                                                                                         slot.period === 'evening'
                                                                                             ? 'bg-[#1e1b4b] text-pink-200'
                                                                                             : 'bg-[#041d4a] text-cyan-200'
@@ -3289,9 +3278,9 @@ const ReadingPlanStudentView = ({
                                                         /* Compact Grid View of Morning & Evening Readings */
                                                         <div className="flex-1 p-3 flex flex-col gap-3 overflow-y-auto max-h-[310px]">
                                                             <div>
-                                                                <div className="h-8 rounded-full rllt-day-pill border border-[#38bdf8] px-3 flex items-center justify-center gap-2 shadow mb-2">
-                                                                    <span>☀️</span>
-                                                                    <span className="font-black text-sm text-[#041d4a]">Morning</span>
+                                                                <div className="h-9 sm:h-10 rounded-full rllt-day-pill border border-[#38bdf8] px-3 flex items-center justify-center gap-2 shadow mb-2">
+                                                                    <span className="text-lg sm:text-xl leading-none">☀️</span>
+                                                                    <span className="font-black text-base sm:text-xl text-[#041d4a]">Morning</span>
                                                                 </div>
                                                                 <div className="grid grid-cols-1 gap-1.5">
                                                                     {morningItems.length > 0 ? (
@@ -3302,18 +3291,18 @@ const ReadingPlanStudentView = ({
                                                                                 key={i}
                                                                                 onClick={() => onPlayBookItem && onPlayBookItem({ book: item.book, period: 'morning', time: item.time, dayNum: selectedDayNum })}
                                                                                 title={onPlayBookItem ? `Click to play audio: ${item.book}` : item.book}
-                                                                                className={`p-2 rounded-xl bg-white/85 border flex items-center justify-between text-xs font-black text-[#041d4a] ${
+                                                                                className={`p-2 rounded-xl bg-white/85 border flex items-center justify-between gap-1.5 text-base sm:text-xl font-black text-[#041d4a] ${
                                                                                     onPlayBookItem ? 'cursor-pointer hover:bg-sky-50 active:scale-[0.99] transition-all' : ''
                                                                                 } ${isPlayingItem ? 'border-[#0284c7] ring-2 ring-[#38bdf8]' : 'border-[#0284c7]'}`}
                                                                             >
-                                                                                <span className="flex items-center gap-1.5">
+                                                                                <span className="flex items-center gap-1.5 leading-tight">
                                                                                     {onPlayBookItem && (
-                                                                                        <i className={`pi ${isPlayingItem ? 'pi-volume-up' : 'pi-play-circle'} text-sm text-[#0284c7]`}></i>
+                                                                                        <i className={`pi ${isPlayingItem ? 'pi-volume-up' : 'pi-play-circle'} text-base sm:text-lg text-[#0284c7]`}></i>
                                                                                     )}
                                                                                     <span>{item.book}</span>
                                                                                 </span>
                                                                                 {item.time && (
-                                                                                    <span className="px-1.5 py-0.5 rounded bg-[#041d4a] text-cyan-200">
+                                                                                    <span className="text-xs sm:text-sm px-1.5 py-0.5 rounded bg-[#041d4a] text-cyan-200 shrink-0">
                                                                                         {item.time}
                                                                                     </span>
                                                                                 )}
@@ -3330,14 +3319,14 @@ const ReadingPlanStudentView = ({
 
                                                             <div>
                                                                 <div
-                                                                    className="h-8 rounded-full border-2 border-[#f0abfc] px-3 flex items-center justify-center gap-2 shadow mb-2"
+                                                                    className="h-9 sm:h-10 rounded-full border-2 border-[#f0abfc] px-3 flex items-center justify-center gap-2 shadow mb-2"
                                                                     style={{
                                                                         background:
                                                                             'linear-gradient(180deg, #ffe4fb 0%, #f472e6 55%, #d946ef 100%)'
                                                                     }}
                                                                 >
-                                                                    <span>🌙</span>
-                                                                    <span className="font-black text-sm text-[#041d4a]">Evening</span>
+                                                                    <span className="text-base sm:text-xl leading-none">🌙</span>
+                                                                    <span className="font-black text-base sm:text-xl text-[#041d4a]">Evening</span>
                                                                 </div>
                                                                 <div className="grid grid-cols-1 gap-1.5">
                                                                     {eveningItems.length > 0 ? (
@@ -3348,18 +3337,18 @@ const ReadingPlanStudentView = ({
                                                                                 key={i}
                                                                                 onClick={() => onPlayBookItem && onPlayBookItem({ book: item.book, period: 'evening', time: item.time, dayNum: selectedDayNum })}
                                                                                 title={onPlayBookItem ? `Click to play audio: ${item.book}` : item.book}
-                                                                                className={`p-2 rounded-xl bg-white/85 border flex items-center justify-between text-xs font-black text-[#1e1b4b] ${
+                                                                                className={`p-2 rounded-xl bg-white/85 border flex items-center justify-between gap-1.5 text-base sm:text-xl font-black text-[#1e1b4b] ${
                                                                                     onPlayBookItem ? 'cursor-pointer hover:bg-fuchsia-50 active:scale-[0.99] transition-all' : ''
                                                                                 } ${isPlayingItem ? 'border-[#9333ea] ring-2 ring-[#d946ef]' : 'border-[#db2777]'}`}
                                                                             >
-                                                                                <span className="flex items-center gap-1.5">
+                                                                                <span className="flex items-center gap-1.5 leading-tight">
                                                                                     {onPlayBookItem && (
-                                                                                        <i className={`pi ${isPlayingItem ? 'pi-volume-up' : 'pi-play-circle'} text-sm text-[#7e22ce]`}></i>
+                                                                                        <i className={`pi ${isPlayingItem ? 'pi-volume-up' : 'pi-play-circle'} text-base sm:text-lg text-[#7e22ce]`}></i>
                                                                                     )}
                                                                                     <span>{item.book}</span>
                                                                                 </span>
                                                                                 {item.time && (
-                                                                                    <span className="px-1.5 py-0.5 rounded bg-[#1e1b4b] text-pink-200">
+                                                                                    <span className="text-xs sm:text-sm px-1.5 py-0.5 rounded bg-[#1e1b4b] text-pink-200 shrink-0">
                                                                                         {item.time}
                                                                                     </span>
                                                                                 )}

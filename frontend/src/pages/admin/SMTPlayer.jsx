@@ -1448,7 +1448,7 @@ const SMTPlayer = () => {
 
                                 {/* Player UI */}
                                 <div
-                                    className="w-full h-[50px] border-[5px] shadow-[0_10px_30px_rgba(0,0,0,0.6)] flex items-center px-3.5 transition-all duration-300 rounded-[8px]"
+                                    className="w-full h-[50px] border-[5px] shadow-[0_10px_30px_rgba(0,0,0,0.6)] flex items-center px-5 transition-all duration-300 rounded-full"
                                     style={{ backgroundColor: playerBgColor, borderColor: playerBorderColor }}
                                 >
                                     {/* Left Side: Play Button */}

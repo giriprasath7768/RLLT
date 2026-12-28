@@ -4,6 +4,7 @@ import ssl
 import time
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
+from email.utils import formataddr, formatdate, make_msgid
 import logging
 from app.core.config import settings
 
@@ -178,16 +179,24 @@ def _build_admin_creation_email_html(name: str, password: str, email: str) -> st
 
 def _dispatch_mime_message(msg: MIMEMultipart, to_email: str, label: str) -> bool:
     """Send a prepared MIMEMultipart message with retry on connection drop."""
+    if not msg.get("Date"):
+        msg["Date"] = formatdate(localtime=True)
+    if not msg.get("Message-ID"):
+        msg["Message-ID"] = make_msgid()
+
     for send_attempt in range(1, 3):
         server = _get_smtp_server()
         if not server:
             continue
         try:
-            server.sendmail(settings.MAIL_FROM, to_email, msg.as_string())
+            refused = server.sendmail(settings.MAIL_FROM, [to_email], msg.as_string())
             try:
                 server.quit()
             except Exception:
                 pass
+            if refused:
+                logger.error("%s email refused for %s: %s", label, to_email, refused)
+                return False
             logger.info("%s email sent to %s", label, to_email)
             return True
         except Exception as e:
@@ -310,14 +319,23 @@ def _build_student_creation_email_html(name: str, enrollment: str, password: str
 </html>"""
 
 def send_student_activation_email(to_email: str, name: str, enrollment: str, password: str) -> bool:
-    """Send student activation email via generic SMTP using stylized HTML."""
+    """Send student activation email via generic SMTP using plain-text + stylized HTML."""
     msg = MIMEMultipart("alternative")
     msg["Subject"] = "Welcome - Your Student Account is Ready"
-    msg["From"] = settings.MAIL_FROM
+    msg["From"] = formataddr(("RLLT Media Platform", settings.MAIL_FROM))
     msg["To"] = to_email
 
+    plain_body = (
+        f"Welcome to the RLLT Media Platform, {name}!\n\n"
+        f"Your student account has been officially registered.\n"
+        f"Email: {to_email}\n"
+        f"Enrollment Number: {enrollment}\n"
+        f"Temporary Password: {password}\n\n"
+        f"Login Portal: {settings.FRONTEND_URL}\n"
+    )
     html_body = _build_student_creation_email_html(name, enrollment, password, to_email)
-    msg.attach(MIMEText(html_body, "html"))
+    msg.attach(MIMEText(plain_body, "plain", "utf-8"))
+    msg.attach(MIMEText(html_body, "html", "utf-8"))
 
     return _dispatch_mime_message(msg, to_email, "Student activation")
 

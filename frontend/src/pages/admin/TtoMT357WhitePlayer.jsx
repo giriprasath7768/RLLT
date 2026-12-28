@@ -1222,15 +1222,23 @@ const TtoMT357WhitePlayer = () => {
                             </div>
                         </div>
 
-                        {/* Player Bar */}
+                        {/* Player Bar (Pill-Rounded Embossed Leather & Double Rounded Golden Borders matching SHEMA Player) */}
                         <div
-                            className="mx-[16px] flex items-center pl-[16px] pr-[24px] py-[20px] mb-[-8px] relative bg-no-repeat z-10"
+                            className="mx-[16px] mt-[8px] mb-[10px] p-[3px] rounded-full relative z-10 shadow-[0_6px_14px_rgba(0,0,0,0.45),0_1px_2px_rgba(255,220,160,0.4)]"
                             style={{
-                                backgroundImage: "url('/playerbg.png')",
-                                backgroundSize: '100% 300%',
-                                backgroundPosition: 'center'
+                                background: 'linear-gradient(180deg, #deb46e 0%, #9c6d31 46%, #593511 72%, #c99c54 100%)'
                             }}
                         >
+                            <div className="w-full rounded-full p-[3px] bg-[#241005]">
+                                <div
+                                    className="w-full rounded-full overflow-hidden border-[1.5px] border-[#c8964e]/85 pl-[16px] pr-[24px] py-[7px] relative"
+                                    style={{
+                                        background:
+                                            "radial-gradient(ellipse at 50% 0%, rgba(168, 102, 48, 0.35) 0%, transparent 65%), linear-gradient(180deg, #6b3b1a 0%, #552c11 52%, #3d1d09 100%)",
+                                        boxShadow:
+                                            'inset 0 2px 5px rgba(255, 200, 140, 0.24), inset 0 -4px 8px rgba(0, 0, 0, 0.58)'
+                                    }}
+                                >
                             <div className="flex w-full h-full items-center justify-between">
                                 <audio
                                     ref={audioRef}
@@ -1243,7 +1251,7 @@ const TtoMT357WhitePlayer = () => {
                                 </audio>
 
                                 {/* Play Button */}
-                                <button onClick={togglePlay} className="relative w-[75px] h-[75px] mb-[12px] shrink-0 flex items-center justify-center transition-all active:scale-95 group hover:brightness-110 drop-shadow-[0_4px_6px_rgba(0,0,0,0.5)]">
+                                <button onClick={togglePlay} className="relative w-[64px] h-[64px] shrink-0 flex items-center justify-center transition-all active:scale-95 group hover:brightness-110 drop-shadow-[0_4px_6px_rgba(0,0,0,0.5)]">
                                     <img src={isPlaying ? "/pointbutton.png" : "/playbutton.png"} alt="Play" className="w-full h-full object-contain scale-[1.1]" />
                                     {isPlaying && <div className="absolute inset-0 flex items-center justify-center text-[#2b170c] font-black text-2xl drop-shadow-[0_1px_1px_rgba(255,255,255,0.4)]">||</div>}
                                 </button>
@@ -1273,9 +1281,11 @@ const TtoMT357WhitePlayer = () => {
                                 </div>
 
                                 {/* Settings Gear */}
-                                <button onClick={() => setShowSettings(true)} className="w-[32px] h-[32px] mb-[12px] shrink-0 flex items-center justify-center hover:brightness-125 transition-all active:translate-y-[2px] drop-shadow-[0_3px_4px_rgba(0,0,0,0.9)]">
+                                <button onClick={() => setShowSettings(true)} className="w-[34px] h-[34px] shrink-0 flex items-center justify-center hover:brightness-125 transition-all active:translate-y-[2px] drop-shadow-[0_3px_4px_rgba(0,0,0,0.9)]">
                                     <i className="pi pi-cog font-bold text-[24px] text-transparent bg-clip-text bg-gradient-to-b from-[#e3b586] via-[#a36338] to-[#47220d]"></i>
                                 </button>
+                            </div>
+                                </div>
                             </div>
                         </div>
 

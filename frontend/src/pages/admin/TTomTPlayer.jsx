@@ -987,7 +987,7 @@ const TTomTPlayer = () => {
                 <div className="w-full relative">
                     {/* Front Face: Audio Player */}
                     <div
-                        className="w-full bg-[#37475a] border-[5px] border-[#1a2234] shadow-2xl rounded-none sm:rounded-lg flex flex-col overflow-hidden relative"
+                        className="w-full bg-[#37475a] border-[5px] border-[#1a2234] shadow-2xl rounded-[24px] flex flex-col overflow-hidden relative"
                         style={{
                             backfaceVisibility: 'hidden',
                             transformOrigin: `50% 50% -${tz}px`,
@@ -1168,7 +1168,7 @@ const TTomTPlayer = () => {
 
                             {/* Audio Player Controls */}
                             <div
-                                className={`px-3 mx-1 mb-1 mt-0 h-[39px] rounded-[4px] border-[5px] flex flex-col justify-center relative z-10 transition-colors duration-300 shadow-inner`}
+                                className={`px-4 mx-1 mb-1 mt-0 h-[39px] rounded-full border-[5px] flex flex-col justify-center relative z-10 transition-colors duration-300 shadow-inner`}
                                 style={{
                                     backgroundColor: playerBgColor,
                                     borderColor: playerBorderColor
@@ -1298,7 +1298,7 @@ const TTomTPlayer = () => {
 
                     {/* Back Face: Video Player */}
                     <div
-                        className="absolute inset-0 w-full bg-[#1a2234] border border-gray-800 shadow-2xl rounded-lg flex flex-col overflow-hidden"
+                        className="absolute inset-0 w-full bg-[#1a2234] border border-gray-800 shadow-2xl rounded-[24px] flex flex-col overflow-hidden"
                         style={{
                             backfaceVisibility: 'hidden',
                             transformOrigin: `50% 50% -${tz}px`,
