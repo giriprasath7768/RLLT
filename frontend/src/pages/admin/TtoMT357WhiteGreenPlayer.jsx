@@ -1,8 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import InstantBookTooltip from '../../components/common/InstantBookTooltip';
+import { BookSegmentsBar, WeeklyTrainingDaysPanel } from '../../components/common/BookSegmentsAndWeekdaysPanel';
 import axios from 'axios';
 import { formatBookHoverTooltip } from '../../utils/bookUtils';
+import {
+    DEFAULT_WEEKDAY_PRESETS,
+    formatIsoDate,
+    generateScheduledDates,
+    getOrderedWeekdays
+} from '../../utils/trainingScheduleUtils';
 
 const parseTime = (t) => {
     if (!t) return 0;
@@ -43,6 +50,17 @@ const TtoMT357WhiteGreenPlayer = () => {
     const [activeVersePopup, setActiveVersePopup] = useState(null);
     const [selectedVerses, setSelectedVerses] = useState({});
     const [activeBookOrChapterPopup, setActiveBookOrChapterPopup] = useState(null);
+
+    // Book Segments & Weekly Training Days State
+    const [activeSegment, setActiveSegment] = useState(1);
+    const [enabledSegments, setEnabledSegments] = useState({ 1: true, 2: false, 3: false, 4: false, 5: false });
+    const [segmentBooks, setSegmentBooks] = useState({ 1: [], 2: [], 3: [], 4: [], 5: [] });
+    const [segmentPeriods, setSegmentPeriods] = useState({ 1: 'morning', 2: 'morning', 3: 'morning', 4: 'morning', 5: 'morning' });
+    const [showEditSegments, setShowEditSegments] = useState(false);
+
+    const [daysPerWeek, setDaysPerWeek] = useState(3);
+    const [selectedWeekdays, setSelectedWeekdays] = useState(DEFAULT_WEEKDAY_PRESETS[3]);
+    const [weekdayValidationError, setWeekdayValidationError] = useState('');
 
     const [selectionOrder, setSelectionOrder] = useState([]);
 
@@ -376,17 +394,113 @@ const TtoMT357WhiteGreenPlayer = () => {
         }
     }, [currentAudioUrl]);
 
+    const syncUnionSelectedBooks = (nextSegMap, nextEnabledMap = enabledSegments) => {
+        const union = [];
+        [1, 2, 3, 4, 5].forEach(s => {
+            if (nextEnabledMap[s]) {
+                (nextSegMap[s] || []).forEach(code => {
+                    if (!union.includes(code)) union.push(code);
+                });
+            }
+        });
+        setSelectedBooks(union);
+    };
+
+    const toggleSegmentEnabled = (segNum) => {
+        const isCurrentlyEnabled = Boolean(enabledSegments[segNum]);
+        if (isCurrentlyEnabled) {
+            const otherEnabled = [1, 2, 3, 4, 5].filter(s => s !== segNum && enabledSegments[s]);
+            if (otherEnabled.length === 0) return;
+            const nextEnabled = { ...enabledSegments, [segNum]: false };
+            const nextSegBooks = { ...segmentBooks, [segNum]: [] };
+            setEnabledSegments(nextEnabled);
+            setSegmentBooks(nextSegBooks);
+            syncUnionSelectedBooks(nextSegBooks, nextEnabled);
+            if (activeSegment === segNum) setActiveSegment(otherEnabled[0]);
+        } else {
+            const nextEnabled = { ...enabledSegments, [segNum]: true };
+            setEnabledSegments(nextEnabled);
+            setActiveSegment(segNum);
+            syncUnionSelectedBooks(segmentBooks, nextEnabled);
+        }
+    };
+
+    const applySegmentCountPreset = (count) => {
+        const nextEnabled = { 1: false, 2: false, 3: false, 4: false, 5: false };
+        const nextSegBooks = { ...segmentBooks };
+        for (let s = 1; s <= 5; s++) {
+            if (s <= count) {
+                nextEnabled[s] = true;
+            } else {
+                nextSegBooks[s] = [];
+            }
+        }
+        setEnabledSegments(nextEnabled);
+        setSegmentBooks(nextSegBooks);
+        syncUnionSelectedBooks(nextSegBooks, nextEnabled);
+        if (activeSegment > count) setActiveSegment(count);
+    };
+
+    const clearSegmentBooks = (segNum) => {
+        const nextSegBooks = { ...segmentBooks, [segNum]: [] };
+        setSegmentBooks(nextSegBooks);
+        syncUnionSelectedBooks(nextSegBooks);
+    };
+
+    const setSegmentPeriod = (segNum, period) => {
+        setSegmentPeriods(prev => ({ ...prev, [segNum]: period }));
+    };
+
+    const toggleSegmentPeriod = (segNum) => {
+        setSegmentPeriods(prev => ({
+            ...prev,
+            [segNum]: prev[segNum] === 'evening' ? 'morning' : 'evening'
+        }));
+    };
+
+    const handleSelectDaysPerWeek = (count) => {
+        setDaysPerWeek(count);
+        setSelectedDay(count);
+        setSelectedWeekdays(DEFAULT_WEEKDAY_PRESETS[count] || DEFAULT_WEEKDAY_PRESETS[3]);
+        setWeekdayValidationError('');
+    };
+
+    const handleToggleWeekday = (dayId) => {
+        setWeekdayValidationError('');
+        setSelectedWeekdays(prev => {
+            if (prev.includes(dayId)) {
+                return prev.filter(d => d !== dayId);
+            }
+            if (prev.length >= daysPerWeek) {
+                setWeekdayValidationError(`You selected ${daysPerWeek} ${daysPerWeek === 1 ? 'day' : 'days'} per week. Deselect a day first to pick another.`);
+                return prev;
+            }
+            return getOrderedWeekdays([...prev, dayId]);
+        });
+    };
+
+    const toggleBookInActiveSegment = (bookCode) => {
+        const nextEnabled = enabledSegments[activeSegment]
+            ? enabledSegments
+            : { ...enabledSegments, [activeSegment]: true };
+        if (!enabledSegments[activeSegment]) {
+            setEnabledSegments(nextEnabled);
+        }
+        const curList = segmentBooks[activeSegment] || [];
+        const exists = curList.includes(bookCode);
+        const nextList = exists ? curList.filter(b => b !== bookCode) : [...curList, bookCode];
+        const nextSegMap = { ...segmentBooks, [activeSegment]: nextList };
+        setSegmentBooks(nextSegMap);
+        syncUnionSelectedBooks(nextSegMap, nextEnabled);
+    };
+
     const toggleSpecialBook = (bookId) => {
         toggleBook(bookId);
     };
 
     const toggleBook = (bookCode) => {
         if (bookTypeMode === 'book') {
-            if (selectedBooks.includes(bookCode)) {
-                setSelectedBooks(selectedBooks.filter(b => b !== bookCode));
-            } else {
-                setSelectedBooks([...selectedBooks, bookCode]);
-            }
+            toggleBookInActiveSegment(bookCode);
         } else if (bookTypeMode === 'book_chapter') {
             setActiveBookOrChapterPopup(bookCode);
         } else {
@@ -469,6 +583,48 @@ const TtoMT357WhiteGreenPlayer = () => {
 
     const otDisplay = oldTestament.slice(otPage * 10, (otPage + 1) * 10);
     const ntDisplay = newTestament.slice(ntPage * 10, (ntPage + 1) * 10);
+
+    const activeSegCodes = segmentBooks[activeSegment] || [];
+    const targetSelectionList = showEditSegments ? activeSegCodes : selectedBooks;
+    const isAllOtSelected = oldTestament.every(code => targetSelectionList.includes(code));
+    const isAllNtSelected = newTestament.every(code => targetSelectionList.includes(code));
+    const isAllBooksSelected = isAllOtSelected && isAllNtSelected;
+    const selectedStandardCount = STANDARD_BOOKS.filter(code => targetSelectionList.includes(code)).length;
+
+    const applyBulkSegmentSelection = (targetCodes, shouldSelectAll) => {
+        const nextEnabled = enabledSegments[activeSegment]
+            ? enabledSegments
+            : { ...enabledSegments, [activeSegment]: true };
+        if (!enabledSegments[activeSegment]) {
+            setEnabledSegments(nextEnabled);
+        }
+        const nextSegMap = { ...segmentBooks };
+        if (shouldSelectAll) {
+            const curSeg = nextSegMap[activeSegment] || [];
+            nextSegMap[activeSegment] = Array.from(new Set([...curSeg, ...targetCodes]));
+        } else if (showEditSegments) {
+            const curSeg = nextSegMap[activeSegment] || [];
+            nextSegMap[activeSegment] = curSeg.filter(code => !targetCodes.includes(code));
+        } else {
+            [1, 2, 3, 4, 5].forEach(s => {
+                nextSegMap[s] = (nextSegMap[s] || []).filter(code => !targetCodes.includes(code));
+            });
+        }
+        setSegmentBooks(nextSegMap);
+        syncUnionSelectedBooks(nextSegMap, nextEnabled);
+    };
+
+    const toggleAllBooks = () => {
+        applyBulkSegmentSelection(STANDARD_BOOKS, !isAllBooksSelected);
+    };
+
+    const toggleOtBooks = () => {
+        applyBulkSegmentSelection(oldTestament, !isAllOtSelected);
+    };
+
+    const toggleNtBooks = () => {
+        applyBulkSegmentSelection(newTestament, !isAllNtSelected);
+    };
 
     const BOOK_READING_TIMES = {
         "GEN": 210, "EXO": 180, "LEV": 120, "NUM": 180, "DEU": 150, "JOS": 105, "JDG": 105, "RUT": 15, "1SA": 135, "2SA": 120,
@@ -701,12 +857,19 @@ const TtoMT357WhiteGreenPlayer = () => {
     };
 
     const handleSubmit = async () => {
-        if (!selectedWeek || !selectedDay) {
-            alert('Please select both Week and Day first.');
+        if (!selectedWeek || !daysPerWeek) {
+            alert('Please select both Week and Days per week first.');
             return;
         }
 
-        const chartLength = parseInt(selectedWeek) * selectedDay;
+        if (selectedWeekdays.length !== daysPerWeek) {
+            setWeekdayValidationError(`Please select exactly ${daysPerWeek} training ${daysPerWeek === 1 ? 'day' : 'days'} for the week.`);
+            alert(`Please select exactly ${daysPerWeek} training ${daysPerWeek === 1 ? 'day' : 'days'} for the week before generating the chart.`);
+            return;
+        }
+        setWeekdayValidationError('');
+
+        const chartLength = parseInt(selectedWeek) * daysPerWeek;
 
         const allSelectedBooks = [];
 
@@ -751,7 +914,7 @@ const TtoMT357WhiteGreenPlayer = () => {
 
         const is24x7Format = true;
         const use5Segments = is24x7Format;
-        const daysPerChunk = selectedDay; // User selected 3, 5, or 7
+        const daysPerChunk = daysPerWeek;
 
         let targetMdl = 5; // TtoMT357 is Module 5
         let targetFct = facet;
@@ -884,18 +1047,42 @@ const TtoMT357WhiteGreenPlayer = () => {
             return daysOut;
         };
 
+        const activeSegNums = [1, 2, 3, 4, 5].filter(
+            s => enabledSegments[s] || (segmentBooks[s] && segmentBooks[s].length > 0)
+        );
+        const nonEmptySegNums = [1, 2, 3, 4, 5].filter(
+            s => enabledSegments[s] && (segmentBooks[s] || []).length > 0
+        );
+        const useManualSegments = nonEmptySegNums.length > 1 || (nonEmptySegNums.length === 1 && nonEmptySegNums[0] !== 1);
+
         let seg1Books = [], seg2Books = [], seg3Books = [], seg4Books = [], seg5Books = [];
 
-        seg1Books = allSelectedBooks.slice(0, 1);
-        seg2Books = allSelectedBooks.slice(1, 2);
-        seg3Books = use5Segments ? allSelectedBooks.slice(2, 3) : allSelectedBooks.slice(2);
+        if (useManualSegments) {
+            const getEnrichedForSeg = (segNum) => {
+                if (!enabledSegments[segNum]) return [];
+                return (segmentBooks[segNum] || [])
+                    .map(code => allSelectedBooks.find(b => b._selectedCode === code))
+                    .filter(Boolean);
+            };
+            seg1Books = getEnrichedForSeg(1);
+            seg2Books = getEnrichedForSeg(2);
+            seg3Books = getEnrichedForSeg(3);
+            seg4Books = use5Segments ? getEnrichedForSeg(4) : [];
+            seg5Books = use5Segments ? getEnrichedForSeg(5) : [];
+        } else {
+            seg1Books = allSelectedBooks.slice(0, 1);
+            seg2Books = allSelectedBooks.slice(1, 2);
+            seg3Books = use5Segments ? allSelectedBooks.slice(2, 3) : allSelectedBooks.slice(2);
 
-        if (use5Segments) {
-            seg4Books = allSelectedBooks.slice(3, 4);
-            seg5Books = allSelectedBooks.slice(4);
+            if (use5Segments) {
+                seg4Books = allSelectedBooks.slice(3, 4);
+                seg5Books = allSelectedBooks.slice(4);
+            }
         }
 
         const newChunks = [];
+        const scheduledDates = generateScheduledDates(new Date(), selectedWeekdays, chartLength);
+        const weekdayInitials = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
         const dist1 = distributeBooks(seg1Books, chartLength);
         const dist2 = distributeBooks(seg2Books, chartLength);
@@ -931,9 +1118,13 @@ const TtoMT357WhiteGreenPlayer = () => {
                     else totArtStr = `${m}m`;
                 }
 
+                const rowDate = scheduledDates[dIndex];
                 const dayObj = {
                     id: dayCounter,
                     day: dayCounter,
+                    dateLabel: rowDate ? `${rowDate.getDate()}-${weekdayInitials[rowDate.getDay()]}` : '',
+                    isoDate: rowDate ? formatIsoDate(rowDate) : undefined,
+                    weekdayIndex: rowDate ? rowDate.getDay() : undefined,
                     m1b: bd1.portion,
                     m1t: bd1.timeStr,
                     m2b: bd2.portion,
@@ -966,6 +1157,10 @@ const TtoMT357WhiteGreenPlayer = () => {
                     promiseLabel: "GOD'S PROMISES :",
                     promises: "ENTER GOD'S PROMISSES HERE",
                     promiseInput: "",
+                    selectedWeekdays: [...selectedWeekdays],
+                    daysPerWeek,
+                    segmentPeriods: { ...segmentPeriods },
+                    activeSegmentNums: [...activeSegNums],
                     h1: chunkDays[0]?.m1b ? chunkDays[0].m1b.replace(/[0-9\-].*/, '').trim() : "",
                     h2: chunkDays[0]?.m2b ? chunkDays[0].m2b.replace(/[0-9\-].*/, '').trim() : "",
                     h3: chunkDays[0]?.m3b ? chunkDays[0].m3b.replace(/[0-9\-].*/, '').trim() : "",
@@ -1333,7 +1528,51 @@ const TtoMT357WhiteGreenPlayer = () => {
 
                             {/* Old Testament Container */}
                             <div className="drop-shadow-[0_8px_16px_rgba(0,0,0,0.8)] bg-[url('/GreenBK.png')] bg-[length:100%_100%] bg-center bg-no-repeat relative z-10 pointer-events-none">
-                                <div className="w-full relative z-10 flex flex-col pt-[110px] pb-[95px] px-[16px]">
+                                <div className="w-full relative z-10 flex flex-col gap-[6px] pt-[76px] pb-[95px] px-[16px]">
+
+                                    {/* Book Segments Selection Bar */}
+                                    <div className="w-full px-[37px] pointer-events-auto">
+                                        <BookSegmentsBar
+                                            theme="green"
+                                            activeSegment={activeSegment}
+                                            setActiveSegment={setActiveSegment}
+                                            enabledSegments={enabledSegments}
+                                            setEnabledSegments={setEnabledSegments}
+                                            segmentBooks={segmentBooks}
+                                            segmentPeriods={segmentPeriods}
+                                            showEditSegments={showEditSegments}
+                                            setShowEditSegments={setShowEditSegments}
+                                            toggleSegmentEnabled={toggleSegmentEnabled}
+                                            applySegmentCountPreset={applySegmentCountPreset}
+                                            clearSegmentBooks={clearSegmentBooks}
+                                            setSegmentPeriod={setSegmentPeriod}
+                                            toggleSegmentPeriod={toggleSegmentPeriod}
+                                        />
+                                    </div>
+
+                                    {/* All the Books Selection Bar */}
+                                    <div className="w-full px-[37px] pointer-events-auto">
+                                        <div
+                                            onClick={toggleAllBooks}
+                                            className="w-full bg-[#0f2918]/85 hover:bg-[#173d24]/95 border border-[#c9a679]/75 rounded-[8px] px-3 py-1 flex items-center justify-between cursor-pointer transition-colors select-none shadow-[inset_0_1px_2px_rgba(255,255,255,0.12),0_2px_4px_rgba(0,0,0,0.6)]"
+                                        >
+                                            <label
+                                                onClick={(e) => e.stopPropagation()}
+                                                className="flex items-center gap-2 cursor-pointer text-[12px] font-['Arial'] font-bold tracking-wider uppercase text-[#f2cd79]"
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    checked={isAllBooksSelected}
+                                                    onChange={toggleAllBooks}
+                                                    className="w-3.5 h-3.5 accent-[#d4a44d] rounded cursor-pointer"
+                                                />
+                                                <span>{showEditSegments ? `ALL THE BOOKS (SEG ${activeSegment})` : 'ALL THE BOOKS'}</span>
+                                            </label>
+                                            <span className="text-[11px] font-bold text-[#e3c598]">
+                                                {selectedStandardCount} / {STANDARD_BOOKS.length} Selected
+                                            </span>
+                                        </div>
+                                    </div>
 
                                     {/* Old Testament Section */}
                                     <div className="w-full relative flex flex-col items-center px-[13px]">
@@ -1347,7 +1586,20 @@ const TtoMT357WhiteGreenPlayer = () => {
                                             </div>
 
                                             <div className="flex flex-col items-center flex-1 relative">
-                                                <div className="flex items-center justify-center gap-[8px] text-[#e3c598] font-['Arial'] font-bold text-[18px] tracking-widest text-center" style={{ textShadow: '0px 1px 0px #5c3a21, 0px 2px 0px #452717, 0px 3px 0px #2a150b, 0px 4px 4px rgba(0,0,0,0.8)' }}>
+                                                <div
+                                                    onClick={toggleOtBooks}
+                                                    title="Select or deselect all Old Testament books"
+                                                    className="pointer-events-auto flex items-center justify-center gap-[8px] text-[#e3c598] font-['Arial'] font-bold text-[18px] tracking-widest text-center cursor-pointer select-none hover:text-[#fff1d6] transition-colors"
+                                                    style={{ textShadow: '0px 1px 0px #5c3a21, 0px 2px 0px #452717, 0px 3px 0px #2a150b, 0px 4px 4px rgba(0,0,0,0.8)' }}
+                                                >
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={isAllOtSelected}
+                                                        onClick={(e) => e.stopPropagation()}
+                                                        onChange={toggleOtBooks}
+                                                        title="Select all Old Testament books"
+                                                        className="w-4 h-4 accent-[#d4a44d] rounded cursor-pointer"
+                                                    />
                                                     <i className="pi pi-file text-[21px]"></i>
                                                     <span>OLD TESTAMENT</span>
                                                 </div>
@@ -1378,30 +1630,38 @@ const TtoMT357WhiteGreenPlayer = () => {
                                         {/* Content Buttons Grid */}
                                         <div className="w-full px-[24px] grid grid-cols-5 gap-x-[12px] gap-y-[6px] mb-[4px] pointer-events-auto">
                                             {otDisplay.map((book, i) => {
+                                                const bookSegments = [1, 2, 3, 4, 5].filter(s => enabledSegments[s] && (segmentBooks[s] || []).includes(book));
+                                                const isInActiveSeg = (segmentBooks[activeSegment] || []).includes(book);
                                                 const isSelected = selectedBooks.includes(book) || (selectedChapters[book]?.length > 0) || Object.keys(selectedVerses).some(k => k.startsWith(`${book}-`) && selectedVerses[k].length > 0);
-                                                const isGold = (i % 10 === 0 || i % 10 === 2);
-                                                const isCopper = (i % 10 === 4 || i % 10 === 6 || i % 10 === 8);
+                                                const actualIndex = otPage * 10 + i;
+                                                const colors = getBookColorConfig(actualIndex);
                                                 return (
                                                     <div
-                                                        key={i}
+                                                        key={book}
                                                         onClick={() => toggleBook(book)}
                                                         data-pr-tooltip={getBookTooltip(book)}
-                                                        style={{
-                                                            backgroundImage: isSelected ? undefined : (isGold ? "url('/Ggoldenbutton.png')" : "url('/Ggreenbutton.png')"),
-                                                            backgroundSize: isGold ? '108% 195%' : (isCopper ? '110% 170%' : '112% 172%'),
-                                                            backgroundPosition: 'center',
-                                                            backgroundRepeat: 'no-repeat'
-                                                        }}
-                                                        className={`book-tooltip text-center py-[6px] rounded-[8px] text-[13px] font-['Arial'] font-black tracking-wider uppercase flex items-center justify-center cursor-pointer transition-all active:scale-95 border ${isSelected
-                                                            ? 'bg-gradient-to-b from-[#f2cd79] to-[#b38029] text-[#2b1212] border-[#2b1212] shadow-[inset_0_1px_2px_rgba(255,255,255,0.5),0_2px_4px_rgba(0,0,0,0.8)] scale-[0.98]'
-                                                            : isGold
-                                                                ? "border-[#45260f] text-[#3d1f08] shadow-[inset_0_2px_2px_rgba(255,255,255,0.6),inset_0_-2px_2px_rgba(0,0,0,0.4),inset_0_0_0_2px_rgba(230,180,80,0.5),0_4px_6px_rgba(0,0,0,0.7)] hover:brightness-110"
-                                                                : isCopper
-                                                                    ? "border-[#45260f] text-[#c9a679] shadow-[inset_0_2px_2px_rgba(255,255,255,0.6),inset_0_-2px_2px_rgba(0,0,0,0.4),inset_0_0_0_2px_rgba(230,180,80,0.5),0_4px_6px_rgba(0,0,0,0.7)] hover:brightness-110"
-                                                                    : "border-[#140a05] text-[#c9a679] shadow-[inset_0_2px_2px_rgba(255,255,255,0.15),inset_0_-2px_2px_rgba(0,0,0,0.5),inset_0_0_0_2px_rgba(90,55,35,0.4),0_4px_6px_rgba(0,0,0,0.7)] hover:brightness-125"
+                                                        className={`book-tooltip relative text-center py-[6px] rounded-[6px] text-[13px] font-serif font-bold tracking-widest uppercase flex items-center justify-center cursor-pointer transition-all active:scale-95 border border-[#d3c09b] ${isSelected
+                                                            ? `${colors.bg} ${colors.activeText} shadow-inner scale-[0.98] ${showEditSegments && isInActiveSeg ? 'ring-2 ring-[#ffd700]' : ''}`
+                                                            : `bg-[#fbf6ec] hover:bg-[#f0e4cd] ${colors.text} shadow-[0_3px_5px_rgba(0,0,0,0.45)]`
                                                             }`}
                                                     >
-                                                        <span className={isSelected ? 'drop-shadow-[0_1px_0_rgba(255,255,255,0.4)]' : (isGold ? 'drop-shadow-[0_1px_1px_rgba(255,255,255,0.5)]' : 'drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]')}>{book}</span>
+                                                        <span>{book}</span>
+                                                        {showEditSegments && bookSegments.length > 0 && (
+                                                            <span className="absolute -top-1.5 -right-1 flex gap-0.5 pointer-events-none z-10">
+                                                                {bookSegments.map(sNum => (
+                                                                    <span
+                                                                        key={sNum}
+                                                                        className={`text-[8px] font-sans font-black leading-none px-1 py-0.5 rounded-full border shadow ${
+                                                                            sNum === activeSegment
+                                                                                ? 'bg-[#ffd700] text-[#0B2149] border-[#0B2149]'
+                                                                                : 'bg-[#0B2149] text-white border-white'
+                                                                        }`}
+                                                                    >
+                                                                        S{sNum}
+                                                                    </span>
+                                                                ))}
+                                                            </span>
+                                                        )}
                                                     </div>
                                                 );
                                             })}
@@ -1440,7 +1700,20 @@ const TtoMT357WhiteGreenPlayer = () => {
                                             </div>
 
                                             <div className="flex flex-col items-center flex-1">
-                                                <div className="flex items-center justify-center gap-[8px] text-[#e3c598] font-['Arial'] font-bold text-[18px] tracking-widest text-center" style={{ textShadow: '0px 1px 0px #5c3a21, 0px 2px 0px #452717, 0px 3px 0px #2a150b, 0px 4px 4px rgba(0,0,0,0.8)' }}>
+                                                <div
+                                                    onClick={toggleNtBooks}
+                                                    title="Select or deselect all New Testament books"
+                                                    className="flex items-center justify-center gap-[8px] text-[#e3c598] font-['Arial'] font-bold text-[18px] tracking-widest text-center cursor-pointer select-none hover:text-[#fff1d6] transition-colors"
+                                                    style={{ textShadow: '0px 1px 0px #5c3a21, 0px 2px 0px #452717, 0px 3px 0px #2a150b, 0px 4px 4px rgba(0,0,0,0.8)' }}
+                                                >
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={isAllNtSelected}
+                                                        onClick={(e) => e.stopPropagation()}
+                                                        onChange={toggleNtBooks}
+                                                        title="Select all New Testament books"
+                                                        className="w-4 h-4 accent-[#d4a44d] rounded cursor-pointer"
+                                                    />
                                                     <i className="pi pi-file text-[21px]"></i>
                                                     <span>NEW TESTAMENT</span>
                                                 </div>
@@ -1463,27 +1736,38 @@ const TtoMT357WhiteGreenPlayer = () => {
                                         {/* Content Buttons Grid */}
                                         <div className="w-full px-[24px] grid grid-cols-5 gap-x-[12px] gap-y-[6px] mb-[4px]">
                                             {ntDisplay.map((book, i) => {
+                                                const bookSegments = [1, 2, 3, 4, 5].filter(s => enabledSegments[s] && (segmentBooks[s] || []).includes(book));
+                                                const isInActiveSeg = (segmentBooks[activeSegment] || []).includes(book);
                                                 const isSelected = selectedBooks.includes(book) || (selectedChapters[book]?.length > 0) || Object.keys(selectedVerses).some(k => k.startsWith(`${book}-`) && selectedVerses[k].length > 0);
-                                                const isNtCopper = [0, 2, 3, 5, 8].includes(i % 10);
+                                                const actualIndex = 39 + ntPage * 10 + i;
+                                                const colors = getBookColorConfig(actualIndex);
                                                 return (
                                                     <div
-                                                        key={i}
+                                                        key={book}
                                                         onClick={() => toggleBook(book)}
                                                         data-pr-tooltip={getBookTooltip(book)}
-                                                        style={{
-                                                            backgroundImage: isSelected ? undefined : (isNtCopper ? "url('/Gcopperbutton.png')" : "url('/Gblackbutton.png')"),
-                                                            backgroundSize: '110% 170%',
-                                                            backgroundPosition: 'center',
-                                                            backgroundRepeat: 'no-repeat'
-                                                        }}
-                                                        className={`book-tooltip text-center py-[6px] rounded-[8px] text-[13px] font-['Arial'] font-black tracking-wider uppercase flex items-center justify-center cursor-pointer transition-all active:scale-95 border ${isSelected
-                                                            ? 'bg-gradient-to-b from-[#f2cd79] to-[#b38029] text-[#2b1212] border-[#2b1212] shadow-[inset_0_1px_2px_rgba(255,255,255,0.5),0_2px_4px_rgba(0,0,0,0.8)] scale-[0.98]'
-                                                            : isNtCopper
-                                                                ? "border-[#45260f] text-[#c9a679] shadow-[inset_0_2px_2px_rgba(255,255,255,0.6),inset_0_-2px_2px_rgba(0,0,0,0.4),inset_0_0_0_2px_rgba(230,180,80,0.5),0_4px_6px_rgba(0,0,0,0.7)] hover:brightness-110"
-                                                                : "border-[#140a05] text-[#c9a679] shadow-[inset_0_2px_2px_rgba(255,255,255,0.15),inset_0_-2px_2px_rgba(0,0,0,0.5),inset_0_0_0_2px_rgba(90,55,35,0.4),0_4px_6px_rgba(0,0,0,0.7)] hover:brightness-125"
+                                                        className={`book-tooltip relative text-center py-[6px] rounded-[6px] text-[13px] font-serif font-bold tracking-widest uppercase flex items-center justify-center cursor-pointer transition-all active:scale-95 border border-[#d3c09b] ${isSelected
+                                                            ? `${colors.bg} ${colors.activeText} shadow-inner scale-[0.98] ${showEditSegments && isInActiveSeg ? 'ring-2 ring-[#ffd700]' : ''}`
+                                                            : `bg-[#fbf6ec] hover:bg-[#f0e4cd] ${colors.text} shadow-[0_3px_5px_rgba(0,0,0,0.45)]`
                                                             }`}
                                                     >
-                                                        <span className={isSelected ? 'drop-shadow-[0_1px_0_rgba(255,255,255,0.4)]' : 'drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]'}>{book}</span>
+                                                        <span>{book}</span>
+                                                        {showEditSegments && bookSegments.length > 0 && (
+                                                            <span className="absolute -top-1.5 -right-1 flex gap-0.5 pointer-events-none z-10">
+                                                                {bookSegments.map(sNum => (
+                                                                    <span
+                                                                        key={sNum}
+                                                                        className={`text-[8px] font-sans font-black leading-none px-1 py-0.5 rounded-full border shadow ${
+                                                                            sNum === activeSegment
+                                                                                ? 'bg-[#ffd700] text-[#0B2149] border-[#0B2149]'
+                                                                                : 'bg-[#0B2149] text-white border-white'
+                                                                        }`}
+                                                                    >
+                                                                        S{sNum}
+                                                                    </span>
+                                                                ))}
+                                                            </span>
+                                                        )}
                                                     </div>
                                                 );
                                             })}
@@ -1553,21 +1837,21 @@ const TtoMT357WhiteGreenPlayer = () => {
                                             <span
                                                 className="cursor-pointer flex items-baseline gap-1 active:scale-95 transition-transform"
                                                 style={{ textShadow: '2px 2px 2px rgba(0,0,0,0.5)' }}
-                                                onClick={() => setSelectedDay(3)}
+                                                onClick={() => handleSelectDaysPerWeek(3)}
                                             >
                                                 <span className={`text-[21px] ${selectedDay === 3 ? 'text-red-600' : 'text-black'}`}>3</span> <span className="text-[13px] text-black">DAY</span>
                                             </span>
                                             <span
                                                 className="cursor-pointer flex items-baseline gap-1 active:scale-95 transition-transform"
                                                 style={{ textShadow: '2px 2px 2px rgba(0,0,0,0.5)' }}
-                                                onClick={() => setSelectedDay(5)}
+                                                onClick={() => handleSelectDaysPerWeek(5)}
                                             >
                                                 <span className={`text-[21px] ${selectedDay === 5 ? 'text-red-600' : 'text-black'}`}>5</span> <span className="text-[13px] text-black">DAY</span>
                                             </span>
                                             <span
                                                 className="cursor-pointer flex items-baseline gap-1 active:scale-95 transition-transform"
                                                 style={{ textShadow: '2px 2px 2px rgba(0,0,0,0.5)' }}
-                                                onClick={() => setSelectedDay(7)}
+                                                onClick={() => handleSelectDaysPerWeek(7)}
                                             >
                                                 <span className={`text-[21px] ${selectedDay === 7 ? 'text-red-600' : 'text-black'}`}>7</span> <span className="text-[13px] text-black">DAY</span>
                                             </span>
@@ -1623,6 +1907,21 @@ const TtoMT357WhiteGreenPlayer = () => {
                                     </div>
                                 </div>
                             </div>
+
+                            {/* Weekly Training Days Selection */}
+                            <WeeklyTrainingDaysPanel
+                                theme="green"
+                                daysPerWeek={daysPerWeek}
+                                selectedWeekdays={selectedWeekdays}
+                                weekdayValidationError={weekdayValidationError}
+                                setWeekdayValidationError={setWeekdayValidationError}
+                                onSelectDaysPerWeek={handleSelectDaysPerWeek}
+                                onToggleWeekday={handleToggleWeekday}
+                                onClearWeekdays={() => {
+                                    setSelectedWeekdays([]);
+                                    setWeekdayValidationError('');
+                                }}
+                            />
 
                             {/* Bottom Row: Keypad with Refresh and Confirm */}
                             <div
@@ -1794,11 +2093,7 @@ const TtoMT357WhiteGreenPlayer = () => {
                             <button
                                 onClick={() => {
                                     const bookCode = activeBookOrChapterPopup;
-                                    if (selectedBooks.includes(bookCode)) {
-                                        setSelectedBooks(selectedBooks.filter(b => b !== bookCode));
-                                    } else {
-                                        setSelectedBooks([...selectedBooks, bookCode]);
-                                    }
+                                    toggleBookInActiveSegment(bookCode);
                                     setActiveBookOrChapterPopup(null);
                                 }}
                                 className={`w-full py-[12px] px-[20px] border rounded-[8px] font-bold text-[16px] transition-all ${

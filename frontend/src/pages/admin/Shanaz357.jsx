@@ -4,6 +4,13 @@ import axios from 'axios';
 import { Toast } from 'primereact/toast';
 import { formatBookHoverTooltip } from '../../utils/bookUtils';
 import InstantBookTooltip from '../../components/common/InstantBookTooltip';
+import { BookSegmentsBar, WeeklyTrainingDaysPanel } from '../../components/common/BookSegmentsAndWeekdaysPanel';
+import {
+    DEFAULT_WEEKDAY_PRESETS,
+    formatIsoDate,
+    generateScheduledDates,
+    getOrderedWeekdays
+} from '../../utils/trainingScheduleUtils';
 
 
 const parseTime = (t) => {
@@ -111,11 +118,37 @@ const Shanaz357 = () => {
     const [booksDB, setBooksDB] = useState([]);
     const [chaptersDB, setChaptersDB] = useState([]);
     const [selectedBooks, setSelectedBooks] = useState([]);
+    const [activeSegment, setActiveSegment] = useState(1);
+    const [enabledSegments, setEnabledSegments] = useState({
+        1: true,
+        2: true,
+        3: true,
+        4: true,
+        5: false
+    });
+    const [segmentBooks, setSegmentBooks] = useState({
+        1: [],
+        2: [],
+        3: [],
+        4: [],
+        5: []
+    });
+    const [segmentPeriods, setSegmentPeriods] = useState({
+        1: 'morning',
+        2: 'morning',
+        3: 'morning',
+        4: 'evening',
+        5: 'evening'
+    });
+    const [showEditSegments, setShowEditSegments] = useState(false);
+    const [daysPerWeek, setDaysPerWeek] = useState(5);
+    const [selectedWeekdays, setSelectedWeekdays] = useState([1, 2, 3, 4, 5]);
+    const [weekdayValidationError, setWeekdayValidationError] = useState('');
     const [rlltDB, setRlltDB] = useState([]);
     const [mdl, setMdl] = useState(5);
     const [fct, setFct] = useState(2);
     const [phs, setPhs] = useState(1);
-    const [cycle, setCycle] = useState(3);
+    const [cycle, setCycle] = useState(5);
     const [isViewing, setIsViewing] = useState(false);
     const [dayValidationError, setDayValidationError] = useState('');
     const [bookValidationError, setBookValidationError] = useState('');
@@ -151,14 +184,111 @@ const Shanaz357 = () => {
             .catch(err => console.error(err));
     }, []);
 
+    const syncUnionSelectedBooks = (nextSegBooks, nextEnabled = enabledSegments) => {
+        const union = [1, 2, 3, 4, 5]
+            .filter(s => nextEnabled[s] || (nextSegBooks[s] && nextSegBooks[s].length > 0))
+            .flatMap(s => nextSegBooks[s] || []);
+        setSelectedBooks([...new Set(union)]);
+    };
+
     const toggleBook = (id) => {
         setChartStats(null); // Clear phase-loaded stats if user interacts manually
         setBookValidationError('');
-        if (selectedBooks.includes(id)) {
-            setSelectedBooks(selectedBooks.filter(b => b !== id));
-        } else {
-            setSelectedBooks([...selectedBooks, id]);
-        }
+        const nextEnabled = { ...enabledSegments, [activeSegment]: true };
+        setEnabledSegments(nextEnabled);
+        setSegmentBooks(prev => {
+            const curList = prev[activeSegment] || [];
+            const nextList = curList.includes(id)
+                ? curList.filter(b => b !== id)
+                : [...curList, id];
+            const updated = { ...prev, [activeSegment]: nextList };
+            syncUnionSelectedBooks(updated, nextEnabled);
+            return updated;
+        });
+    };
+
+    const toggleSegmentEnabled = (segNum) => {
+        setBookValidationError('');
+        setEnabledSegments(prev => {
+            const nextVal = !prev[segNum];
+            const enabledCount = [1, 2, 3, 4, 5].filter(s => (s === segNum ? nextVal : prev[s])).length;
+            if (enabledCount === 0) return prev;
+            const nextEnabled = { ...prev, [segNum]: nextVal };
+            syncUnionSelectedBooks(segmentBooks, nextEnabled);
+            return nextEnabled;
+        });
+    };
+
+    const applySegmentCountPreset = (count) => {
+        setBookValidationError('');
+        const nextEnabled = {
+            1: count >= 1,
+            2: count >= 2,
+            3: count >= 3,
+            4: count >= 4,
+            5: count >= 5
+        };
+        setEnabledSegments(nextEnabled);
+        if (activeSegment > count) setActiveSegment(count);
+        syncUnionSelectedBooks(segmentBooks, nextEnabled);
+    };
+
+    const clearSegmentBooks = (segNum) => {
+        setChartStats(null);
+        setBookValidationError('');
+        setSegmentBooks(prev => {
+            const updated = { ...prev, [segNum]: [] };
+            syncUnionSelectedBooks(updated);
+            return updated;
+        });
+    };
+
+    const setSegmentPeriod = (segNum, period) => {
+        setSegmentPeriods(prev => ({ ...prev, [segNum]: period }));
+    };
+
+    const toggleSegmentPeriod = (segNum) => {
+        setSegmentPeriods(prev => ({
+            ...prev,
+            [segNum]: prev[segNum] === 'evening' ? 'morning' : 'evening'
+        }));
+    };
+
+    const handleSelectDaysPerWeek = (count) => {
+        const clamped = Math.max(1, Math.min(7, Number(count) || 5));
+        setDaysPerWeek(clamped);
+        setWeekdayValidationError('');
+        setDayValidationError('');
+        if ([3, 5, 7].includes(clamped)) setCycle(clamped);
+        setSelectedWeekdays(prev => {
+            if (prev.length === clamped) return prev;
+            if (prev.length > clamped) return getOrderedWeekdays(prev).slice(0, clamped);
+            const preset = DEFAULT_WEEKDAY_PRESETS[clamped] || [1, 2, 3, 4, 5];
+            const merged = [...prev];
+            for (const wd of preset) {
+                if (merged.length >= clamped) break;
+                if (!merged.includes(wd)) merged.push(wd);
+            }
+            for (const wd of [1, 2, 3, 4, 5, 6, 0]) {
+                if (merged.length >= clamped) break;
+                if (!merged.includes(wd)) merged.push(wd);
+            }
+            return getOrderedWeekdays(merged);
+        });
+    };
+
+    const handleToggleWeekday = (weekdayId) => {
+        setWeekdayValidationError('');
+        setSelectedWeekdays(prev => {
+            if (prev.includes(weekdayId)) {
+                return prev.filter(id => id !== weekdayId);
+            }
+            if (prev.length >= daysPerWeek) {
+                setWeekdayValidationError(`You chose ${daysPerWeek} ${daysPerWeek === 1 ? 'day' : 'days'}/week. Deselect a day first or change Days/Week.`);
+                return prev;
+            }
+            return getOrderedWeekdays([...prev, weekdayId]);
+        });
     };
 
     const getBookTooltip = (book) => {
@@ -335,8 +465,14 @@ const Shanaz357 = () => {
             return n.includes("119") || n.includes("DAVID") || n.match(/\b(PSA|PSAM|PSALM|PSALMS)\s*1\b/);
         });
 
-        if (dVal % 3 !== 0 && dVal % 5 !== 0 && dVal % 7 !== 0) {
-            setDayValidationError('Invalid: Multiples of 3, 5, or 7 only.');
+        if (selectedWeekdays.length !== daysPerWeek) {
+            setWeekdayValidationError(`Please select exactly ${daysPerWeek} training ${daysPerWeek === 1 ? 'day' : 'days'} for the week.`);
+            return;
+        }
+        setWeekdayValidationError('');
+
+        if (dVal % daysPerWeek !== 0 && dVal % 3 !== 0 && dVal % 5 !== 0 && dVal % 7 !== 0) {
+            setDayValidationError(`Invalid: Must be a multiple of ${daysPerWeek} (or 3, 5, 7).`);
             return;
         }
         setDayValidationError('');
@@ -468,16 +604,36 @@ const Shanaz357 = () => {
 
         const is24x7Format = isSpecialProcess;
         const isMainChart = !isSpecialProcess;
-        const use5Segments = is24x7Format;
-        const daysPerChunk = cycle;
+        const activeSegNums = [1, 2, 3, 4, 5].filter(
+            s => enabledSegments[s] || (segmentBooks[s] && segmentBooks[s].length > 0)
+        );
+        const nonEmptySegNums = [1, 2, 3, 4, 5].filter(s => (segmentBooks[s] || []).length > 0);
+        const use5Segments = is24x7Format || activeSegNums.some(s => s >= 4);
+        const daysPerChunk = daysPerWeek;
 
-        const seg1Books = validBooks.slice(0, 1);
-        const seg2Books = validBooks.slice(1, 2);
-        const seg3Books = use5Segments ? validBooks.slice(2, 3) : validBooks.slice(2);
-        const seg4Books = use5Segments ? validBooks.slice(3, 4) : [];
-        const seg5Books = use5Segments ? validBooks.slice(4) : [];
+        let seg1Books = [];
+        let seg2Books = [];
+        let seg3Books = [];
+        let seg4Books = [];
+        let seg5Books = [];
+
+        if (nonEmptySegNums.length > 1) {
+            seg1Books = (segmentBooks[1] || []).map(id => booksDB.find(b => b.id === id)).filter(Boolean);
+            seg2Books = (segmentBooks[2] || []).map(id => booksDB.find(b => b.id === id)).filter(Boolean);
+            seg3Books = (segmentBooks[3] || []).map(id => booksDB.find(b => b.id === id)).filter(Boolean);
+            seg4Books = use5Segments ? (segmentBooks[4] || []).map(id => booksDB.find(b => b.id === id)).filter(Boolean) : [];
+            seg5Books = use5Segments ? (segmentBooks[5] || []).map(id => booksDB.find(b => b.id === id)).filter(Boolean) : [];
+        } else {
+            seg1Books = validBooks.slice(0, 1);
+            seg2Books = validBooks.slice(1, 2);
+            seg3Books = use5Segments ? validBooks.slice(2, 3) : validBooks.slice(2);
+            seg4Books = use5Segments ? validBooks.slice(3, 4) : [];
+            seg5Books = use5Segments ? validBooks.slice(4) : [];
+        }
 
         const newChunks = [];
+        const scheduledDates = generateScheduledDates(new Date(), selectedWeekdays, chartLength);
+        const weekdayInitials = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
         const dist1 = distributeBooks(seg1Books, chartLength);
         const dist2 = distributeBooks(seg2Books, chartLength);
@@ -513,9 +669,13 @@ const Shanaz357 = () => {
                     else totArtStr = `${m}m`;
                 }
 
+                const rowDate = scheduledDates[dIndex];
                 const dayObj = {
                     id: dayCounter,
                     day: dayCounter,
+                    dateLabel: rowDate ? `${rowDate.getDate()}-${weekdayInitials[rowDate.getDay()]}` : '',
+                    isoDate: rowDate ? formatIsoDate(rowDate) : undefined,
+                    weekdayIndex: rowDate ? rowDate.getDay() : undefined,
                     m1b: bd1.portion,
                     m1t: bd1.timeStr,
                     m2b: bd2.portion,
@@ -550,6 +710,10 @@ const Shanaz357 = () => {
                     promiseLabel: "GOD'S PROMISES :",
                     promises: "ENTER GOD'S PROMISSES HERE",
                     promiseInput: "",
+                    selectedWeekdays: [...selectedWeekdays],
+                    daysPerWeek,
+                    segmentPeriods: { ...segmentPeriods },
+                    activeSegmentNums: [...activeSegNums],
                     h1: chunkDays[0]?.m1b ? chunkDays[0].m1b.replace(/[0-9\-].*/, '').trim() : "",
                     h2: chunkDays[0]?.m2b ? chunkDays[0].m2b.replace(/[0-9\-].*/, '').trim() : "",
                     h3: chunkDays[0]?.m3b ? chunkDays[0].m3b.replace(/[0-9\-].*/, '').trim() : "",
@@ -662,16 +826,33 @@ const Shanaz357 = () => {
             // Find the matching book in booksDB using the robust matcher
             const book = booksDB.find(b => isBookMatch(bookCode, b));
 
-            const isSelected = book ? selectedBooks.includes(book.id) : false;
+            const curSegList = segmentBooks[activeSegment] || [];
+            const isSelectedInActive = book ? curSegList.includes(book.id) : false;
+            const assignedSegNums = book
+                ? [1, 2, 3, 4, 5].filter(s => (enabledSegments[s] || (segmentBooks[s] && segmentBooks[s].length > 0)) && (segmentBooks[s] || []).includes(book.id))
+                : [];
+            const isSelectedInOtherSeg = !isSelectedInActive && assignedSegNums.length > 0;
+            const isSelected = showEditSegments ? isSelectedInActive : (book ? selectedBooks.includes(book.id) : false);
 
             return (
                 <div
                     key={bookCode}
-                    className={`book-tooltip-item border border-[#d3c09b] rounded-[5px] flex items-center justify-center py-2 text-center text-xs sm:text-sm font-bold font-serif tracking-widest cursor-pointer shadow-md transition-all w-[calc(25%-0.5rem)] sm:w-[calc(20%-0.5rem)] ${isSelected ? `${colors.bg} ${colors.activeText} shadow-inner` : `bg-[#fbf6ec] hover:bg-[#f0e4cd] ${colors.text}`}`}
+                    className={`book-tooltip-item relative border rounded-[5px] flex items-center justify-center py-2 text-center text-xs sm:text-sm font-bold font-serif tracking-widest cursor-pointer shadow-md transition-all w-[calc(25%-0.5rem)] sm:w-[calc(20%-0.5rem)] ${
+                        isSelected
+                            ? `${colors.bg} ${colors.activeText} border-[#d3c09b] shadow-inner`
+                            : isSelectedInOtherSeg
+                                ? `bg-[#efe4cc] hover:bg-[#e5d5b5] ${colors.text} border-[#0B2149] ring-1 ring-[#0B2149]/40`
+                                : `bg-[#fbf6ec] hover:bg-[#f0e4cd] ${colors.text} border-[#d3c09b]`
+                    }`}
                     onClick={() => book && toggleBook(book.id)}
                     data-pr-tooltip={book ? getBookTooltip(book) : ''}
                 >
-                    {bookCode}
+                    <span>{bookCode}</span>
+                    {showEditSegments && assignedSegNums.length > 0 && (
+                        <span className="absolute -top-1.5 -right-1 px-1 py-0 rounded text-[9px] font-sans font-black bg-[#0B2149] text-[#ffd700] shadow">
+                            {assignedSegNums.map(s => `S${s}`).join(',')}
+                        </span>
+                    )}
                 </div>
             );
         });
@@ -746,37 +927,169 @@ const Shanaz357 = () => {
                     `}</style>
 
                     {/* Books Grid */}
-                    <div className="calc-border-4 rounded-lg overflow-hidden flex flex-col mb-4">
-                        <div className="overflow-y-auto max-h-[225px] scrollbar-hide bg-[#fcf8ef]">
-                            {/* Old Testament Section */}
-                            <div>
-                                <div className="sticky top-0 bg-[#0B2149] text-white py-1.5 flex items-center justify-center relative border-b-[3px] border-[#c7a96b] z-10">
-                                    <div className="absolute left-3 text-[#d3c09b] text-[10px]">❖</div>
-                                    <div className="h-px bg-[#d3c09b] w-8 mx-2"></div>
-                                    <div className="text-sm tracking-widest text-[#fdfbf6] [text-shadow:1px_1px_0_#000,2px_2px_0_#000,3px_3px_0_#000,4px_4px_3px_rgba(0,0,0,0.5)]" style={{ fontFamily: "'Algerian', serif" }}>OLD TESTAMENT</div>
-                                    <div className="h-px bg-[#d3c09b] w-8 mx-2"></div>
-                                    <div className="absolute right-3 text-[#d3c09b] text-[10px]">❖</div>
-                                </div>
-                                <div className="p-3 flex flex-wrap justify-center gap-2">
-                                    {booksDB.length > 0 && renderBooks(0, 39)}
-                                </div>
-                            </div>
+                    {(() => {
+                        const otBookIds = STANDARD_BOOKS.slice(0, 39)
+                            .map(code => booksDB.find(b => isBookMatch(code, b))?.id)
+                            .filter(Boolean);
+                        const ntBookIds = STANDARD_BOOKS.slice(39, 66)
+                            .map(code => booksDB.find(b => isBookMatch(code, b))?.id)
+                            .filter(Boolean);
+                        const allBookIds = [...new Set([...otBookIds, ...ntBookIds])];
 
-                            {/* New Testament Section */}
-                            <div>
-                                <div className="sticky top-0 bg-[#0B2149] text-white py-1 flex items-center justify-center relative border-y-[3px] border-[#c7a96b] z-10">
-                                    <div className="absolute left-3 text-[#d3c09b] text-[10px]">❖</div>
-                                    <div className="h-px bg-[#d3c09b] w-6 mx-2"></div>
-                                    <div className="text-xs tracking-widest text-[#fdfbf6] [text-shadow:1px_1px_0_#000,2px_2px_0_#000,3px_3px_0_#000,4px_4px_3px_rgba(0,0,0,0.5)]" style={{ fontFamily: "'Algerian', serif" }}>NEW TESTAMENT</div>
-                                    <div className="h-px bg-[#d3c09b] w-6 mx-2"></div>
-                                    <div className="absolute right-3 text-[#d3c09b] text-[10px]">❖</div>
+                        const curSegBooks = segmentBooks[activeSegment] || [];
+                        const isAllOtSelected = otBookIds.length > 0 && otBookIds.every(id => curSegBooks.includes(id));
+                        const isAllNtSelected = ntBookIds.length > 0 && ntBookIds.every(id => curSegBooks.includes(id));
+                        const isAllBooksSelected = allBookIds.length > 0 && allBookIds.every(id => curSegBooks.includes(id));
+                        const selectedStandardCount = allBookIds.filter(id => selectedBooks.includes(id)).length;
+
+                        const toggleAllBooks = () => {
+                            setChartStats(null);
+                            setBookValidationError('');
+                            const nextEnabled = { ...enabledSegments, [activeSegment]: true };
+                            setEnabledSegments(nextEnabled);
+                            setSegmentBooks(prev => {
+                                const cur = prev[activeSegment] || [];
+                                const next = isAllBooksSelected
+                                    ? cur.filter(id => !allBookIds.includes(id))
+                                    : [...new Set([...cur, ...allBookIds])];
+                                const updated = { ...prev, [activeSegment]: next };
+                                syncUnionSelectedBooks(updated, nextEnabled);
+                                return updated;
+                            });
+                        };
+
+                        const toggleOtBooks = () => {
+                            setChartStats(null);
+                            setBookValidationError('');
+                            const nextEnabled = { ...enabledSegments, [activeSegment]: true };
+                            setEnabledSegments(nextEnabled);
+                            setSegmentBooks(prev => {
+                                const cur = prev[activeSegment] || [];
+                                const next = isAllOtSelected
+                                    ? cur.filter(id => !otBookIds.includes(id))
+                                    : [...new Set([...cur, ...otBookIds])];
+                                const updated = { ...prev, [activeSegment]: next };
+                                syncUnionSelectedBooks(updated, nextEnabled);
+                                return updated;
+                            });
+                        };
+
+                        const toggleNtBooks = () => {
+                            setChartStats(null);
+                            setBookValidationError('');
+                            const nextEnabled = { ...enabledSegments, [activeSegment]: true };
+                            setEnabledSegments(nextEnabled);
+                            setSegmentBooks(prev => {
+                                const cur = prev[activeSegment] || [];
+                                const next = isAllNtSelected
+                                    ? cur.filter(id => !ntBookIds.includes(id))
+                                    : [...new Set([...cur, ...ntBookIds])];
+                                const updated = { ...prev, [activeSegment]: next };
+                                syncUnionSelectedBooks(updated, nextEnabled);
+                                return updated;
+                            });
+                        };
+
+                        return (
+                            <div className="calc-border-4 rounded-lg overflow-hidden flex flex-col mb-4">
+                                {/* 5 Book Segments Selection Bar */}
+                                <BookSegmentsBar
+                                    theme="parchment"
+                                    activeSegment={activeSegment}
+                                    setActiveSegment={setActiveSegment}
+                                    enabledSegments={enabledSegments}
+                                    setEnabledSegments={setEnabledSegments}
+                                    segmentBooks={segmentBooks}
+                                    segmentPeriods={segmentPeriods}
+                                    showEditSegments={showEditSegments}
+                                    setShowEditSegments={setShowEditSegments}
+                                    toggleSegmentEnabled={toggleSegmentEnabled}
+                                    applySegmentCountPreset={applySegmentCountPreset}
+                                    clearSegmentBooks={clearSegmentBooks}
+                                    setSegmentPeriod={setSegmentPeriod}
+                                    toggleSegmentPeriod={toggleSegmentPeriod}
+                                />
+
+                                {/* All the Books Top Checkbox Bar */}
+                                <div
+                                    onClick={toggleAllBooks}
+                                    className="bg-[#f7eedc] hover:bg-[#efe0c4] cursor-pointer px-3 py-1.5 flex items-center justify-between border-b-2 border-[#c7a96b] transition-colors select-none"
+                                >
+                                    <label
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-black text-[#0B2149] tracking-wider uppercase"
+                                    >
+                                        <input
+                                            type="checkbox"
+                                            checked={isAllBooksSelected}
+                                            onChange={toggleAllBooks}
+                                            className="w-4 h-4 accent-[#0B2149] rounded cursor-pointer"
+                                        />
+                                        <span>{showEditSegments ? `All the Books (SEG ${activeSegment})` : 'All the Books'}</span>
+                                    </label>
+                                    <span className="text-[11px] font-bold text-[#69512a]">
+                                        {showEditSegments
+                                            ? `SEG ${activeSegment}: ${curSegBooks.filter(id => allBookIds.includes(id)).length} / ${allBookIds.length || 66} • Total: ${selectedStandardCount} Bks`
+                                            : `${selectedStandardCount} / ${allBookIds.length || 66} Selected`}
+                                    </span>
                                 </div>
-                                <div className="p-3 flex flex-wrap justify-center gap-2">
-                                    {booksDB.length > 0 && renderBooks(39, 66)}
+
+                                <div className="overflow-y-auto max-h-[225px] scrollbar-hide bg-[#fcf8ef]">
+                                    {/* Old Testament Section */}
+                                    <div>
+                                        <div
+                                            onClick={toggleOtBooks}
+                                            title="Click to select/deselect all Old Testament books"
+                                            className="sticky top-0 bg-[#0B2149] hover:bg-[#132f63] cursor-pointer text-white py-1.5 flex items-center justify-center relative border-b-[3px] border-[#c7a96b] z-10 transition-colors select-none"
+                                        >
+                                            <div className="absolute left-3 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={isAllOtSelected}
+                                                    onChange={toggleOtBooks}
+                                                    title="Select all Old Testament books"
+                                                    className="w-3.5 h-3.5 accent-[#d3c09b] rounded cursor-pointer"
+                                                />
+                                            </div>
+                                            <div className="h-px bg-[#d3c09b] w-8 mx-2"></div>
+                                            <div className="text-sm tracking-widest text-[#fdfbf6] [text-shadow:1px_1px_0_#000,2px_2px_0_#000,3px_3px_0_#000,4px_4px_3px_rgba(0,0,0,0.5)]" style={{ fontFamily: "'Algerian', serif" }}>OLD TESTAMENT</div>
+                                            <div className="h-px bg-[#d3c09b] w-8 mx-2"></div>
+                                            <div className="absolute right-3 text-[#d3c09b] text-[10px]">❖</div>
+                                        </div>
+                                        <div className="p-3 flex flex-wrap justify-center gap-2">
+                                            {booksDB.length > 0 && renderBooks(0, 39)}
+                                        </div>
+                                    </div>
+
+                                    {/* New Testament Section */}
+                                    <div>
+                                        <div
+                                            onClick={toggleNtBooks}
+                                            title="Click to select/deselect all New Testament books"
+                                            className="sticky top-0 bg-[#0B2149] hover:bg-[#132f63] cursor-pointer text-white py-1.5 flex items-center justify-center relative border-y-[3px] border-[#c7a96b] z-10 transition-colors select-none"
+                                        >
+                                            <div className="absolute left-3 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={isAllNtSelected}
+                                                    onChange={toggleNtBooks}
+                                                    title="Select all New Testament books"
+                                                    className="w-3.5 h-3.5 accent-[#d3c09b] rounded cursor-pointer"
+                                                />
+                                            </div>
+                                            <div className="h-px bg-[#d3c09b] w-6 mx-2"></div>
+                                            <div className="text-xs tracking-widest text-[#fdfbf6] [text-shadow:1px_1px_0_#000,2px_2px_0_#000,3px_3px_0_#000,4px_4px_3px_rgba(0,0,0,0.5)]" style={{ fontFamily: "'Algerian', serif" }}>NEW TESTAMENT</div>
+                                            <div className="h-px bg-[#d3c09b] w-6 mx-2"></div>
+                                            <div className="absolute right-3 text-[#d3c09b] text-[10px]">❖</div>
+                                        </div>
+                                        <div className="p-3 flex flex-wrap justify-center gap-2">
+                                            {booksDB.length > 0 && renderBooks(39, 66)}
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
-                        </div>
-                    </div>
+                        );
+                    })()}
 
                     {/* Middle Input Section */}
                     <div className="calc-border-4 rounded-lg p-2 bg-[#fdfbf6] mb-4">
@@ -801,19 +1114,19 @@ const Shanaz357 = () => {
                                             <span className="[text-shadow:1px_1px_0_#fff]">PSALMS</span><span className="hidden sm:inline"> </span><span className="[text-shadow:1px_1px_0_#fff]">CHP 119</span>
                                         </div>
                                         <div className="flex-[1.5] border border-[#a48654] bg-[#fdfbf6] rounded-[4px] flex justify-evenly items-center px-1 py-2 sm:py-0 shadow-[inset_2px_2px_0_#ffffff,inset_-2px_-2px_0_#e8dcb9]">
-                                            <button onClick={() => setCycle(3)} className="font-bold text-xs sm:text-sm transition-colors flex items-center gap-1">
+                                            <button onClick={() => handleSelectDaysPerWeek(3)} className="font-bold text-xs sm:text-sm transition-colors flex items-center gap-1">
                                                 <span className="text-[#c00000] text-lg sm:text-xl font-black [text-shadow:1px_1px_0_#ffcccc]">3</span>
-                                                <span className={cycle === 3 ? 'text-[#0B2149] font-black [text-shadow:1px_1px_0_#ddd]' : 'text-[#888] font-bold hover:text-gray-600'}>DAYS</span>
+                                                <span className={daysPerWeek === 3 ? 'text-[#0B2149] font-black [text-shadow:1px_1px_0_#ddd]' : 'text-[#888] font-bold hover:text-gray-600'}>DAYS</span>
                                             </button>
                                             <div className="h-6 sm:h-8 w-[2px] border-l border-l-[#c7a96b] border-r border-r-white"></div>
-                                            <button onClick={() => setCycle(5)} className="font-bold text-xs sm:text-sm transition-colors flex items-center gap-1">
+                                            <button onClick={() => handleSelectDaysPerWeek(5)} className="font-bold text-xs sm:text-sm transition-colors flex items-center gap-1">
                                                 <span className="text-[#c00000] text-lg sm:text-xl font-black [text-shadow:1px_1px_0_#ffcccc]">5</span>
-                                                <span className={cycle === 5 ? 'text-[#0B2149] font-black [text-shadow:1px_1px_0_#ddd]' : 'text-[#888] font-bold hover:text-gray-600'}>DAYS</span>
+                                                <span className={daysPerWeek === 5 ? 'text-[#0B2149] font-black [text-shadow:1px_1px_0_#ddd]' : 'text-[#888] font-bold hover:text-gray-600'}>DAYS</span>
                                             </button>
                                             <div className="h-6 sm:h-8 w-[2px] border-l border-l-[#c7a96b] border-r border-r-white"></div>
-                                            <button onClick={() => setCycle(7)} className="font-bold text-xs sm:text-sm transition-colors flex items-center gap-1">
+                                            <button onClick={() => handleSelectDaysPerWeek(7)} className="font-bold text-xs sm:text-sm transition-colors flex items-center gap-1">
                                                 <span className="text-[#c00000] text-lg sm:text-xl font-black [text-shadow:1px_1px_0_#ffcccc]">7</span>
-                                                <span className={cycle === 7 ? 'text-[#0B2149] font-black [text-shadow:1px_1px_0_#ddd]' : 'text-[#888] font-bold hover:text-gray-600'}>DAYS</span>
+                                                <span className={daysPerWeek === 7 ? 'text-[#0B2149] font-black [text-shadow:1px_1px_0_#ddd]' : 'text-[#888] font-bold hover:text-gray-600'}>DAYS</span>
                                             </button>
                                         </div>
                                         <div
@@ -832,6 +1145,21 @@ const Shanaz357 = () => {
                         </div>
                     </div>
 
+                    {/* Weekly Training Days Selector */}
+                    <WeeklyTrainingDaysPanel
+                        theme="parchment"
+                        daysPerWeek={daysPerWeek}
+                        selectedWeekdays={selectedWeekdays}
+                        weekdayValidationError={weekdayValidationError}
+                        setWeekdayValidationError={setWeekdayValidationError}
+                        onSelectDaysPerWeek={handleSelectDaysPerWeek}
+                        onToggleWeekday={handleToggleWeekday}
+                        onClearWeekdays={() => {
+                            setSelectedWeekdays([]);
+                            setWeekdayValidationError('');
+                        }}
+                    />
+
                     {/* Numbers Card */}
                     <div className="calc-border-4 rounded-lg p-3 bg-[#fdfbf6] shadow-sm mb-4 relative">
                         {dayValidationError && (
@@ -849,7 +1177,7 @@ const Shanaz357 = () => {
 
                         <div className="flex justify-between items-center px-4 mb-3">
                             <button
-                                onClick={() => { setEnteredDays(''); setSelectedBooks([]); setChartStats(null); setDayValidationError(''); setBookValidationError(''); }}
+                                onClick={() => { setEnteredDays(''); setSelectedBooks([]); setSegmentBooks({ 1: [], 2: [], 3: [], 4: [], 5: [] }); setChartStats(null); setDayValidationError(''); setBookValidationError(''); setWeekdayValidationError(''); }}
                                 className="w-6 h-6 rounded-full border border-[#9c2929] text-[#9c2929] flex items-center justify-center bg-white hover:bg-[#fff0f0] transition-all shadow-[inset_1px_1px_0_#ffffff,inset_-1px_-1px_0_#e5b3b3] active:shadow-[inset_1px_1px_2px_rgba(0,0,0,0.3),inset_-1px_-1px_1px_rgba(255,255,255,0.3)] [text-shadow:0.5px_0.5px_0_#fff]"
                             >
                                 <i className="pi pi-refresh text-[10px] font-black drop-shadow-[1px_1px_0_rgba(200,200,200,1)]"></i>

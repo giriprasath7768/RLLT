@@ -1023,6 +1023,34 @@ const ReadingPlan = () => {
             return Array.from({ length: totalRows }, () => []);
         }
 
+        // Proverbs (31 chapters) on a 30-day plan: Chapters 1..29 on Days 1..29, Chapters 30 & 31 combined on Day 30
+        const isOnlyProverbs = bookInfos.length === 1 && bookInfos[0].code === 'PRO' && M === 31;
+        if (isOnlyProverbs && totalRows === 30) {
+            return Array.from({ length: 30 }, (_, r) =>
+                r < 29 ? [allChaps[r]] : [allChaps[29], allChaps[30]]
+            );
+        }
+
+        // Proverbs (31 chapters) + Ecclesiastes (12 chapters) on a 40-day plan:
+        // Days 1..29 = PRO 1..29, Day 30 = PRO 30-31, Days 31..38 = ECC 1..8, Day 39 = ECC 9-10, Day 40 = ECC 11-12
+        const isProAndEcc =
+            bookInfos.length === 2 &&
+            bookInfos[0].code === 'PRO' &&
+            bookInfos[0].chapters.length === 31 &&
+            bookInfos[1].code === 'ECC' &&
+            bookInfos[1].chapters.length === 12;
+        if (isProAndEcc && totalRows === 40) {
+            const proChaps = bookInfos[0].chapters;
+            const eccChaps = bookInfos[1].chapters;
+            return Array.from({ length: 40 }, (_, r) => {
+                if (r < 29) return [proChaps[r]];
+                if (r === 29) return [proChaps[29], proChaps[30]];
+                if (r < 38) return [eccChaps[r - 30]];
+                if (r === 38) return [eccChaps[8], eccChaps[9]];
+                return [eccChaps[10], eccChaps[11]];
+            });
+        }
+
         // Fewer chapters than totalRows (e.g. PRO has 31 chapters for 50 days -> loops 1 chapter/day)
         if (M < totalRows) {
             return Array.from({ length: totalRows }, (_, r) => [
@@ -1320,23 +1348,42 @@ const ReadingPlan = () => {
             if (legacyAssigned[1]) rawSegObjs[2] = legacyAssigned.slice(1);
         }
 
+        const plannedDays = rawDays > 0 ? rawDays : 1;
+        const plannedPersons = rawPersons > 0 ? rawPersons : 1;
+        const plannedTotalRows = rawDays > 0 && (!rawPersons || rawPersons <= 1)
+            ? plannedDays
+            : (plannedDays * plannedPersons);
+
         // Auto-distribute when user selected a multi-book pool (e.g. "All the Books") in one segment
         // and enabled other segments (2, 3, 4, or 5 segments) that are currently empty
         const nonEmptySegs = [1, 2, 3, 4, 5].filter(s => rawSegObjs[s].length > 0);
         if (nonEmptySegs.length === 1 && checkedSegNums.length > 1) {
             const poolSeg = nonEmptySegs[0];
             let pool = [...rawSegObjs[poolSeg]];
-            if (pool.length >= checkedSegNums.length) {
+            const hasFreqInPool = pool.some(b => isBookMatch('PRO', b) || isBookMatch('PSA', b));
+            if (pool.length >= checkedSegNums.length || (pool.length >= 2 && hasFreqInPool)) {
                 rawSegObjs[poolSeg] = [];
                 if (checkedSegNums.length === 2 && !checkedSegNums.some(s => s >= 3)) {
                     // 2-segment mode (SEG 1 & SEG 2): if 2 books, 1 per segment; if >2 books, extract PRO (or split pool across SEG 1 & SEG 2)
                     const proIdx = pool.findIndex(b => isBookMatch('PRO', b));
                     if (pool.length === 2) {
-                        rawSegObjs[checkedSegNums[0]] = [pool[0]];
-                        rawSegObjs[checkedSegNums[1]] = [pool[1]];
+                        if (plannedTotalRows === 40 && proIdx !== -1 && pool.some(b => isBookMatch('ECC', b))) {
+                            const eccBookInPool = pool.find(b => isBookMatch('ECC', b));
+                            rawSegObjs[checkedSegNums[0]] = [pool[proIdx], eccBookInPool];
+                        } else {
+                            rawSegObjs[checkedSegNums[0]] = [pool[0]];
+                            rawSegObjs[checkedSegNums[1]] = [pool[1]];
+                        }
                     } else if (proIdx !== -1) {
                         rawSegObjs[checkedSegNums[0]] = [pool[proIdx]];
                         pool.splice(proIdx, 1);
+                        if (plannedTotalRows === 40) {
+                            const eccIdx = pool.findIndex(b => isBookMatch('ECC', b));
+                            if (eccIdx !== -1) {
+                                rawSegObjs[checkedSegNums[0]].push(pool[eccIdx]);
+                                pool.splice(eccIdx, 1);
+                            }
+                        }
                         rawSegObjs[checkedSegNums[1]] = pool;
                     } else {
                         const mid = Math.max(1, Math.floor(pool.length / 2));
@@ -1350,12 +1397,19 @@ const ReadingPlan = () => {
                         if (proIdx !== -1) {
                             rawSegObjs[1] = [pool[proIdx]];
                             pool.splice(proIdx, 1);
+                            if (plannedTotalRows === 40) {
+                                const eccIdx = pool.findIndex(b => isBookMatch('ECC', b));
+                                if (eccIdx !== -1) {
+                                    rawSegObjs[1].push(pool[eccIdx]);
+                                    pool.splice(eccIdx, 1);
+                                }
+                            }
                         } else if (!checkedSegNums.some(s => s >= 3)) {
                             rawSegObjs[1] = [pool.shift()];
                         }
                     }
                     // Extract PSA for Segment 2 if Segment 2 is checked and we have >= 3 checked segments (or only Seg 1 & 2)
-                    if (checkedSegNums.includes(2) && pool.length > 1) {
+                    if (checkedSegNums.includes(2) && (pool.length > 1 || (pool.length === 1 && rawSegObjs[1].length > 0 && isBookMatch('PSA', pool[0])))) {
                         const fullPsaIdx = pool.findIndex(b => isBookMatch('PSA', b));
                         const subPsaIdx = pool.findIndex(
                             b =>
@@ -1384,9 +1438,28 @@ const ReadingPlan = () => {
             }
         }
 
-        // Remove duplicate PRO / PSA from multi-book main segments (3..5) if PRO / PSA are already in Segment 1 or Segment 2
+        // For a 40-day program, pair Ecclesiastes (Days 31..40: ECC 1..8, ECC 9-10, ECC 11-12) right after Proverbs
+        if (plannedTotalRows === 40) {
+            const eccFromDb = booksDB.find(b => isBookMatch('ECC', b)) || {
+                id: '__ecc_fallback__',
+                name: 'Ecclesiastes',
+                short_form: 'ECC',
+                total_chapters: 12
+            };
+            [1, 2].forEach(segNum => {
+                if (
+                    rawSegObjs[segNum].length === 1 &&
+                    isBookMatch('PRO', rawSegObjs[segNum][0])
+                ) {
+                    rawSegObjs[segNum] = [rawSegObjs[segNum][0], eccFromDb];
+                }
+            });
+        }
+
+        // Remove duplicate PRO / ECC / PSA from multi-book main segments (3..5) if already in Segment 1 or Segment 2
         const regIds = new Set([...rawSegObjs[1], ...rawSegObjs[2]].map(b => b.id));
         const hasProInReg = [...rawSegObjs[1], ...rawSegObjs[2]].some(b => isBookMatch('PRO', b));
+        const hasEccInReg = [...rawSegObjs[1], ...rawSegObjs[2]].some(b => isBookMatch('ECC', b));
         const hasFullPsaInReg = [...rawSegObjs[1], ...rawSegObjs[2]].some(b => isBookMatch('PSA', b));
 
         [3, 4, 5].forEach(s => {
@@ -1394,6 +1467,7 @@ const ReadingPlan = () => {
                 const filtered = rawSegObjs[s].filter(b => {
                     if (regIds.has(b.id)) return false;
                     if (hasProInReg && isBookMatch('PRO', b)) return false;
+                    if (hasEccInReg && isBookMatch('ECC', b)) return false;
                     if (
                         hasFullPsaInReg &&
                         (isBookMatch('PSA', b) ||
@@ -1485,7 +1559,23 @@ const ReadingPlan = () => {
         // Distribute Main Segments (Segments 3, 4, 5)
         let mainSlotsPerRow = [];
         if (mainSlotCount > 0) {
-            if (useSharedMainPool || mainSlotCount === 1) {
+            const isSingleMainPro30 =
+                mainSlotCount === 1 &&
+                mainInfos.length === 1 &&
+                mainInfos[0].code === 'PRO' &&
+                mainInfos[0].chapters.length === 31 &&
+                totalRows === 30;
+            const isSingleMainProEcc40 =
+                mainSlotCount === 1 &&
+                mainInfos.length === 2 &&
+                mainInfos[0].code === 'PRO' &&
+                mainInfos[0].chapters.length === 31 &&
+                mainInfos[1].code === 'ECC' &&
+                mainInfos[1].chapters.length === 12 &&
+                totalRows === 40;
+            if (isSingleMainPro30 || isSingleMainProEcc40) {
+                mainSlotsPerRow = [distributeRegularBookAcrossRows(mainInfos, totalRows)];
+            } else if (useSharedMainPool || mainSlotCount === 1) {
                 const { slotsPerRow } = splitChaptersByArtAndDuration(
                     mainAllChaps,
                     totalRows,
@@ -1503,6 +1593,13 @@ const ReadingPlan = () => {
         }
 
         const reg1TotalChaps = regBook1Infos.reduce((s, b) => s + b.chapters.length, 0);
+        const isReg1Pro30Day = regBook1Infos.length === 1 && regBook1Infos[0].code === 'PRO' && reg1TotalChaps === 31 && totalRows === 30;
+        const isReg1ProEcc40Day =
+            regBook1Infos.length === 2 &&
+            regBook1Infos[0].code === 'PRO' &&
+            regBook1Infos[1].code === 'ECC' &&
+            totalRows === 40;
+        const isReg1SpecialPro = isReg1Pro30Day || isReg1ProEcc40Day;
         const baseStartDate = selectedDate instanceof Date && !isNaN(selectedDate) ? selectedDate : new Date();
         const scheduledDates = generateScheduledDates(baseStartDate, selectedWeekdays, totalRows);
         const weekdayInitials = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
@@ -1515,9 +1612,11 @@ const ReadingPlan = () => {
             const m1b = formatChapterRangeList(r1Chaps, true);
             const r1Art = r1Chaps.reduce((s, c) => s + (c.art || 0), 0);
             const m1t = r1Chaps.length > 0
-                ? (r1Chaps.length === 1 && reg1TotalChaps <= totalRows
+                ? (r1Chaps.length === 1 && (reg1TotalChaps <= totalRows || isReg1SpecialPro)
                     ? (r1Chaps[0].rawArtDisplay || r1Art.toFixed(2))
-                    : `${Math.max(1, Math.round(r1Art))}m`)
+                    : isReg1SpecialPro
+                        ? r1Art.toFixed(2)
+                        : `${Math.max(1, Math.round(r1Art))}m`)
                 : '';
 
             const m2b = formatChapterRangeList(r2Chaps, true);
