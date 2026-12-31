@@ -3,9 +3,13 @@ from sqlalchemy.orm import declarative_base
 from app.core.config import settings
 
 # Create async SQLAlchemy engine
+# Disable asyncpg prepared statement cache (statement_cache_size=0) so startup/runtime
+# DDL migrations (ALTER TABLE / CREATE TABLE) never trigger InvalidCachedStatementError.
 engine = create_async_engine(
     settings.DATABASE_URL,
-    echo=True, # Set to False in production
+    echo=True,  # Set to False in production
+    pool_pre_ping=True,
+    connect_args={"statement_cache_size": 0},
 )
 
 # Async session maker
