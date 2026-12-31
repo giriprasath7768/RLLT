@@ -10,6 +10,7 @@ from app.db.database import get_db
 from app.db.models import User, UserRole, Admin, Leader, Location, Assessment, AssessmentResult, StudentGroup
 from app.schemas.student import StudentCreate, StudentUpdate, StudentResponse, StudentActivation, AssessmentSubmissionPayload, StudentGroupResponse, AutoGroupPayload, ManualGroupPayload
 from sqlalchemy import delete, update, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 import math
 from app.api.auth import get_current_user
@@ -191,7 +192,18 @@ async def create_student(student_in: StudentCreate, db: AsyncSession = Depends(g
                 assigned_location_id = admin.location_id
 
     import uuid
+    from datetime import timezone
     enrollment = (student_in.enrollment_number or "").strip() or f"ACR-{uuid.uuid4().hex[:8].upper()}"
+
+    # Check duplicate enrollment number cleanly before insert
+    enr_res = await db.execute(select(User).where(User.enrollment_number == enrollment))
+    if enr_res.scalars().first():
+        raise HTTPException(status_code=400, detail="Student with this enrollment number already exists")
+
+    # Normalize naive DOB to UTC so asyncpg + PostgreSQL TIMESTAMPTZ works identically on all Docker platforms
+    normalized_dob = student_in.dob
+    if normalized_dob is not None and normalized_dob.tzinfo is None:
+        normalized_dob = normalized_dob.replace(tzinfo=timezone.utc)
     
     # Auto generate strong password directly upon creation
     raw_password = secrets.token_hex(4)
@@ -200,11 +212,11 @@ async def create_student(student_in: StudentCreate, db: AsyncSession = Depends(g
         email=clean_email,
         hashed_password=get_password_hash(raw_password),
         role=UserRole.student,
-        is_active=student_in.is_active,
+        is_active=True if student_in.is_active is None else student_in.is_active,
         name=student_in.name.strip(),
         address=student_in.address,
         mobile_number=student_in.mobile_number,
-        dob=student_in.dob,
+        dob=normalized_dob,
         gender=student_in.gender,
         category=student_in.category,
         stage=student_in.stage,
@@ -213,19 +225,39 @@ async def create_student(student_in: StudentCreate, db: AsyncSession = Depends(g
         activation_email_sent=False
     )
     db.add(new_user)
-    await db.commit()
-    await db.refresh(new_user)
-
-    # Dispatch SMTP in a worker thread so the async event loop is not blocked
-    print(f"\n--- ATTEMPTING SMTP DISPATCH TO STUDENT: {clean_email} ---")
-    mail_sent = await asyncio.to_thread(
-        send_student_activation_email, clean_email, new_user.name, enrollment, raw_password
-    )
-    if mail_sent:
-        new_user.activation_email_sent = True
+    try:
         await db.commit()
         await db.refresh(new_user)
-        print(f"--- SUCCESS: Dispatched Student Email successfully via SMTP! ---\n")
+    except IntegrityError as ie:
+        await db.rollback()
+        raise HTTPException(status_code=400, detail="Student with this email or enrollment number already exists")
+    except Exception as db_err:
+        await db.rollback()
+        raise HTTPException(status_code=500, detail=f"Failed to save student: {str(db_err)}")
+
+    # Dispatch SMTP in a worker thread with a bounded timeout so slow/blocked SMTP on other Docker hosts never breaks student creation
+    print(f"\n--- ATTEMPTING SMTP DISPATCH TO STUDENT: {clean_email} ---")
+    mail_sent = False
+    try:
+        mail_sent = await asyncio.wait_for(
+            asyncio.to_thread(
+                send_student_activation_email, clean_email, new_user.name, enrollment, raw_password
+            ),
+            timeout=25.0
+        )
+    except asyncio.TimeoutError:
+        print(f"!!! SMTP dispatch timed out after 25s for {clean_email}; student saved with activation_email_sent=False. !!!\n")
+    except Exception as mail_err:
+        print(f"!!! SMTP dispatch error for {clean_email}: {mail_err} !!!\n")
+
+    if mail_sent:
+        try:
+            new_user.activation_email_sent = True
+            await db.commit()
+            await db.refresh(new_user)
+            print(f"--- SUCCESS: Dispatched Student Email successfully via SMTP! ---\n")
+        except Exception:
+            await db.rollback()
     else:
         print(f"!!! CRITICAL: Failed to dispatch SMTP Email to {clean_email}. !!!\n")
 
@@ -233,17 +265,24 @@ async def create_student(student_in: StudentCreate, db: AsyncSession = Depends(g
 
 @router.put("/{student_id}", response_model=StudentResponse)
 async def update_student(student_id: UUID, student_in: StudentUpdate, db: AsyncSession = Depends(get_db), current_user: User = Depends(verify_admin_or_higher)):
+    from datetime import timezone
     result = await db.execute(select(User).where((User.id == student_id) & (User.role == UserRole.student)))
     user = result.scalars().first()
     if not user:
          raise HTTPException(status_code=404, detail="Student not found")
     
     update_data = student_in.dict(exclude_unset=True)
+    if "dob" in update_data and update_data["dob"] is not None and update_data["dob"].tzinfo is None:
+        update_data["dob"] = update_data["dob"].replace(tzinfo=timezone.utc)
     for field, value in update_data.items():
         setattr(user, field, value)
         
-    await db.commit()
-    await db.refresh(user)
+    try:
+        await db.commit()
+        await db.refresh(user)
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=400, detail="A student with this email or enrollment number already exists")
     return await _serialize_student(db, user)
 
 _touch_logs_initialized = False
@@ -1050,9 +1089,16 @@ async def activate_student(student_id: UUID, activation: StudentActivation, back
     await db.refresh(user)
 
     if should_send_email and temp_password:
-        mail_sent = await asyncio.to_thread(
-            send_student_activation_email, user.email, user.name or user.email, user.enrollment_number or "", temp_password
-        )
+        mail_sent = False
+        try:
+            mail_sent = await asyncio.wait_for(
+                asyncio.to_thread(
+                    send_student_activation_email, user.email, user.name or user.email, user.enrollment_number or "", temp_password
+                ),
+                timeout=25.0
+            )
+        except Exception as mail_err:
+            print(f"!!! SMTP dispatch failed during activation for {user.email}: {mail_err} !!!")
         if mail_sent:
             user.activation_email_sent = True
             await db.commit()

@@ -15,7 +15,8 @@ RUN npm config set fetch-retries 5 && \
 # Copy source code
 COPY . .
 
-# Build the application
+# Build the application (raise heap limit so large Vite bundles don't OOM on low-RAM Docker VMs)
+ENV NODE_OPTIONS="--max-old-space-size=3072"
 RUN npm run build
 
 # Serve stage (using a lightweight web server like nginx or just running the preview)

@@ -74,17 +74,21 @@ class _IPv4SMTP_SSL(smtplib.SMTP_SSL):
 
 
 def _get_smtp_server():
-    """Initializes and returns an SMTP connection with IPv4 preference, retries, and SSL fallback."""
-    context = ssl.create_default_context()
+    """Initializes and returns an SMTP connection with IPv4 preference, certifi CA bundle, retries, and SSL fallback."""
+    try:
+        import certifi
+        context = ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        context = ssl.create_default_context()
     last_error = None
 
-    for attempt in range(1, 4):
+    for attempt in range(1, 3):
         try:
             if int(settings.SMTP_PORT) == 465:
-                server = _IPv4SMTP_SSL(settings.SMTP_HOST, int(settings.SMTP_PORT), timeout=20, context=context)
+                server = _IPv4SMTP_SSL(settings.SMTP_HOST, int(settings.SMTP_PORT), timeout=10, context=context)
                 server.ehlo()
             else:
-                server = _IPv4SMTP(settings.SMTP_HOST, int(settings.SMTP_PORT), timeout=20)
+                server = _IPv4SMTP(settings.SMTP_HOST, int(settings.SMTP_PORT), timeout=10)
                 server.ehlo()
                 server.starttls(context=context)
                 server.ehlo()
@@ -92,13 +96,13 @@ def _get_smtp_server():
             return server
         except Exception as e:
             last_error = e
-            logger.warning("SMTP connect attempt %d/3 on %s:%s failed: %s", attempt, settings.SMTP_HOST, settings.SMTP_PORT, e)
-            time.sleep(0.8 * attempt)
+            logger.warning("SMTP connect attempt %d/2 on %s:%s failed: %s", attempt, settings.SMTP_HOST, settings.SMTP_PORT, e)
+            time.sleep(0.5 * attempt)
 
     # Fallback to implicit SSL on port 465 if STARTTLS on port 587 was unexpectedly closed
     if int(settings.SMTP_PORT) != 465:
         try:
-            server = _IPv4SMTP_SSL(settings.SMTP_HOST, 465, timeout=20, context=context)
+            server = _IPv4SMTP_SSL(settings.SMTP_HOST, 465, timeout=10, context=context)
             server.ehlo()
             server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
             logger.info("Connected to SMTP server via SSL fallback on port 465")

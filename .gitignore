@@ -1,0 +1,20 @@
+# Python bytecode & caches (prevents stale cross-platform .pyc mounts in Docker)
+**/__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# Node / Frontend build artifacts
+node_modules/
+frontend/dist/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+
+# Runtime uploaded media files
+backend/app/uploads/*
+!backend/app/uploads/.gitkeep
+backend/login_error.log

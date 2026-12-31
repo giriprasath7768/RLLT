@@ -1,6 +1,7 @@
 node_modules/
 dist/
-build/
-.env
-.env.local
+.git/
+.vite/
+*.log
 .DS_Store
+Thumbs.db

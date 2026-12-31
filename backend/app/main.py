@@ -1,29 +1,55 @@
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+import json
+import logging
+import os
+import traceback
 from contextlib import asynccontextmanager
-from app.db.database import engine
-from app.db.models import Base # Ensure all models are loaded
+from fastapi import FastAPI, Request, Depends
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.db.database import engine, get_db
+from app.db.models import Base  # Ensure all models are loaded
+
+logger = logging.getLogger(__name__)
+
+
+async def _run_safe_ddl(conn, ddl: str):
+    """Execute a DDL statement inside its own savepoint so one failure never poisons the transaction."""
+    try:
+        async with conn.begin_nested():
+            await conn.execute(text(ddl))
+    except Exception:
+        pass
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        # Programmatically ensure theme_config JSON column exists in Postgres or SQLite
-        try:
-            from sqlalchemy import text
-            await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS theme_config JSON;"))
-        except Exception as e:
-            try:
-                from sqlalchemy import text
-                await conn.execute(text("ALTER TABLE users ADD COLUMN theme_config JSON;"))
-            except Exception as e2:
-                # Column likely already exists
-                pass
-        try:
-            from sqlalchemy import text
-            await conn.execute(text("ALTER TABLE books ADD COLUMN IF NOT EXISTS category VARCHAR;"))
-        except Exception:
-            pass
+        # Programmatically ensure columns exist on existing PostgreSQL volumes (each in its own savepoint)
+        for col_def in [
+            "name VARCHAR",
+            "address VARCHAR",
+            "mobile_number VARCHAR",
+            "dob TIMESTAMPTZ",
+            "gender VARCHAR",
+            "category VARCHAR",
+            "stage VARCHAR",
+            "enrollment_number VARCHAR",
+            "activation_email_sent BOOLEAN DEFAULT FALSE",
+            "assessment_status VARCHAR DEFAULT 'pending'",
+            "assessment_marks DOUBLE PRECISION",
+            "group_id UUID",
+            "location_id UUID",
+            "theme_config JSON",
+            "created_at TIMESTAMPTZ DEFAULT NOW()",
+        ]:
+            await _run_safe_ddl(conn, f"ALTER TABLE users ADD COLUMN IF NOT EXISTS {col_def};")
+
+        await _run_safe_ddl(conn, "ALTER TABLE books ADD COLUMN IF NOT EXISTS category VARCHAR;")
+
         # Ensure user_id, location, date, time columns exist on all chart mapping tables
         for tbl in [
             "chart_mappings",
@@ -38,46 +64,132 @@ async def lifespan(app: FastAPI):
                 "date VARCHAR",
                 "time VARCHAR",
             ]:
-                try:
-                    from sqlalchemy import text
-                    await conn.execute(text(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS {col_def};"))
-                except Exception:
-                    pass
+                await _run_safe_ddl(conn, f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS {col_def};")
     yield
 
 app = FastAPI(title="Media Platform API", lifespan=lifespan)
 
-from starlette.middleware.base import BaseHTTPMiddleware
 from app.api.websockets import manager
-import json
 
-class BroadcastUpdateMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request, call_next):
-        response = await call_next(request)
-        if request.method in ["POST", "PUT", "DELETE", "PATCH"]:
-            if response.status_code >= 200 and response.status_code < 300:
-                # Do not broadcast auth events to prevent too much noise
-                if not request.url.path.startswith("/api/auth"):
-                    try:
-                        await manager.broadcast(json.dumps({
-                            "type": "data_updated",
-                            "method": request.method,
-                            "path": request.url.path
-                        }))
-                    except Exception as e:
-                        pass
-        return response
+
+def _build_cors_headers(request: Request) -> dict:
+    origin = request.headers.get("origin")
+    if origin:
+        return {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Credentials": "true",
+            "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+            "Access-Control-Allow-Headers": request.headers.get("access-control-request-headers", "*"),
+            "Vary": "Origin",
+        }
+    return {}
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    """Ensure unhandled exceptions always return JSON WITH CORS headers instead of opaque browser CORS errors."""
+    logger.error("Unhandled exception on %s %s: %s\n%s", request.method, request.url.path, exc, traceback.format_exc())
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"Internal server error: {str(exc)}"},
+        headers=_build_cors_headers(request),
+    )
+
+
+class BroadcastUpdateMiddleware:
+    """Pure ASGI middleware (avoids Starlette BaseHTTPMiddleware exception/CORS bugs)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        method = scope.get("method", "")
+        path = scope.get("path", "")
+        status_code = 500
+
+        async def send_wrapper(message):
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message.get("status", 500)
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+        if method in ("POST", "PUT", "DELETE", "PATCH") and 200 <= status_code < 300:
+            if not path.startswith("/api/auth"):
+                try:
+                    await manager.broadcast(json.dumps({
+                        "type": "data_updated",
+                        "method": method,
+                        "path": path,
+                    }))
+                except Exception:
+                    pass
+
+
+class FallbackCORSMiddleware:
+    """Outermost pure ASGI guard ensuring CORS headers are present even if an inner error occurs."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        headers_dict = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+        origin = headers_dict.get("origin")
+
+        async def send_with_cors(message):
+            if message["type"] == "http.response.start" and origin:
+                raw_headers = list(message.get("headers", []))
+                existing_keys = {k.decode("latin-1").lower() for k, _ in raw_headers}
+                if "access-control-allow-origin" not in existing_keys:
+                    raw_headers.append((b"access-control-allow-origin", origin.encode("latin-1")))
+                if "access-control-allow-credentials" not in existing_keys:
+                    raw_headers.append((b"access-control-allow-credentials", b"true"))
+                if "vary" not in existing_keys:
+                    raw_headers.append((b"vary", b"Origin"))
+                message = {**message, "headers": raw_headers}
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_cors)
+        except Exception as exc:
+            logger.error("Outer ASGI exception on %s: %s\n%s", scope.get("path"), exc, traceback.format_exc())
+            resp_headers = []
+            if origin:
+                resp_headers = [
+                    (b"access-control-allow-origin", origin.encode("latin-1")),
+                    (b"access-control-allow-credentials", b"true"),
+                    (b"vary", b"Origin"),
+                ]
+            body = json.dumps({"detail": f"Internal server error: {str(exc)}"}).encode("utf-8")
+            resp_headers.extend([
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode("latin-1")),
+            ])
+            await send({"type": "http.response.start", "status": 500, "headers": resp_headers})
+            await send({"type": "http.response.body", "body": body})
+
 
 app.add_middleware(BroadcastUpdateMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost", "http://127.0.0.1", "http://localhost:80", "http://127.0.0.1:80"],
-    allow_origin_regex="https?://.*",
+    allow_origin_regex=r"^https?://.*",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["*"],
 )
+
+app.add_middleware(FallbackCORSMiddleware)
 
 from app.api.auth import router as auth_router
 from app.api.locations import router as locations_router
@@ -135,9 +247,6 @@ app.include_router(websockets_router, prefix="/api", tags=["websockets"])
 app.include_router(highlights_router, prefix="/api/highlights", tags=["highlights"])
 app.include_router(isi_router, prefix="/api/isi", tags=["isi"])
 
-import os
-from fastapi.staticfiles import StaticFiles
-
 UPLOAD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 app.mount("/api/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
@@ -150,11 +259,6 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 @app.get("/health")
 async def health_check():
     return {"status": "healthy", "service": "Media Platform API"}
-
-from sqlalchemy import text
-from app.db.database import get_db
-from fastapi import Depends
-from sqlalchemy.ext.asyncio import AsyncSession
 
 @app.get("/debug_db")
 async def debug_db(db: AsyncSession = Depends(get_db)):
