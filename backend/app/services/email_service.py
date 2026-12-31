@@ -11,6 +11,14 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
+_LAST_EMAIL_RESULT = {
+    "timestamp": None,
+    "to": None,
+    "label": None,
+    "success": None,
+    "error": None,
+}
+
 
 def _connect_prefer_ipv4(host, port, timeout, source_address=None):
     """Connect preferring IPv4 and never letting an IPv6 ENETUNREACH mask the real IPv4 error."""
@@ -78,7 +86,56 @@ class _IPv4SMTP_SSL(smtplib.SMTP_SSL):
             raise
 
 
-def diagnose_smtp_connectivity() -> dict:
+def _create_ssl_context(verify: bool = True) -> ssl.SSLContext:
+    """Build TLS context. Uses custom CA bundle or certifi when verify=True;
+    falls back to unverified TLS when verify=False (for hosts with Antivirus/Corporate SSL-inspection proxies)."""
+    if not verify:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+
+    custom_ca = (getattr(settings, "SMTP_CA_BUNDLE", "") or "").strip()
+    if custom_ca:
+        try:
+            return ssl.create_default_context(cafile=custom_ca)
+        except Exception as e:
+            logger.warning("Failed to load SMTP_CA_BUNDLE '%s': %s; falling back to certifi", custom_ca, e)
+
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+def _is_cert_verify_error(exc: Exception) -> bool:
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return True
+    msg = str(exc).lower()
+    return (
+        "certificate_verify_failed" in msg
+        or "self-signed certificate" in msg
+        or "self signed certificate" in msg
+        or "unable to get local issuer certificate" in msg
+    )
+
+
+def _open_authenticated_smtp(host: str, port: int, verify_tls: bool = True, timeout: int = 10):
+    context = _create_ssl_context(verify=verify_tls)
+    if int(port) == 465:
+        server = _IPv4SMTP_SSL(host, 465, timeout=timeout, context=context)
+        server.ehlo()
+    else:
+        server = _IPv4SMTP(host, int(port), timeout=timeout)
+        server.ehlo()
+        server.starttls(context=context)
+        server.ehlo()
+    server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
+    return server
+
+
+def diagnose_smtp_connectivity(test_login: bool = True) -> dict:
     """Quick non-intrusive diagnostic checking DNS, HTTPS (443), and SMTP (587/465) reachability."""
     host = settings.SMTP_HOST
     info = {
@@ -113,8 +170,50 @@ def diagnose_smtp_connectivity() -> dict:
     info["tcp_587_reachable"], info["tcp_587_error"] = _probe(host, 587)
     info["tcp_465_reachable"], info["tcp_465_error"] = _probe(host, 465)
 
-    if info["tcp_587_reachable"] or info["tcp_465_reachable"]:
-        info["diagnosis"] = "SMTP ports are reachable from this Docker container."
+    # Mask SMTP username for safe browser inspection (never expose password)
+    user = (settings.SMTP_USERNAME or "").strip()
+    if "@" in user:
+        local, dom = user.split("@", 1)
+        info["smtp_username_masked"] = f"{local[:3]}***@{dom}"
+    else:
+        info["smtp_username_masked"] = user[:3] + "***" if user else "(empty)"
+    info["using_placeholder_credentials"] = (
+        user in ("", "your_gmail@gmail.com")
+        or (settings.SMTP_PASSWORD or "").strip() in ("", "your_app_password")
+    )
+
+    # Test actual SMTP TLS + Login without sending an email
+    info["smtp_login_ok"] = False
+    info["smtp_tls_mode"] = None
+    info["smtp_login_error"] = None
+    if test_login and (info["tcp_587_reachable"] or info["tcp_465_reachable"]):
+        try:
+            s = _open_authenticated_smtp(host, int(settings.SMTP_PORT), verify_tls=True, timeout=10)
+            s.quit()
+            info["smtp_login_ok"] = True
+            info["smtp_tls_mode"] = "verified"
+        except Exception as login_err:
+            if _is_cert_verify_error(login_err) and getattr(settings, "SMTP_ALLOW_UNVERIFIED_TLS_FALLBACK", True):
+                try:
+                    s = _open_authenticated_smtp(host, int(settings.SMTP_PORT), verify_tls=False, timeout=10)
+                    s.quit()
+                    info["smtp_login_ok"] = True
+                    info["smtp_tls_mode"] = "unverified_proxy_fallback"
+                    info["smtp_login_warning"] = f"Strict TLS failed ({login_err}); connected via unverified TLS fallback."
+                except Exception as fallback_err:
+                    info["smtp_login_error"] = str(fallback_err)
+            else:
+                info["smtp_login_error"] = str(login_err)
+
+    info["last_email_result"] = dict(_LAST_EMAIL_RESULT)
+
+    if info["smtp_login_ok"]:
+        info["diagnosis"] = "SMTP ports reachable and Gmail/SMTP login succeeded."
+    elif info["tcp_587_reachable"] or info["tcp_465_reachable"]:
+        info["diagnosis"] = (
+            f"SMTP ports are reachable, but TLS/Login failed: {info['smtp_login_error']}. "
+            "Check SMTP_USERNAME / SMTP_PASSWORD (Gmail App Password) in backend/.env."
+        )
     elif info["tcp_443_reachable"]:
         info["diagnosis"] = (
             "Container has internet access (HTTPS port 443 works), but outbound SMTP ports 587 & 465 are "
@@ -211,44 +310,58 @@ def _send_via_https_fallback(to_email: str, subject: str, html_body: str, plain_
 
 
 def _get_smtp_server():
-    """Initializes and returns an SMTP connection with IPv4 preference, certifi CA bundle, retries, and SSL fallback."""
-    try:
-        import certifi
-        context = ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        context = ssl.create_default_context()
+    """Initializes and returns an SMTP connection with IPv4 preference, certifi CA verification,
+    automatic unverified-TLS fallback for antivirus/corporate SSL-inspection proxies, and port 465 fallback."""
+    allow_unverified = bool(getattr(settings, "SMTP_ALLOW_UNVERIFIED_TLS_FALLBACK", True))
     last_error = None
+    saw_cert_error = False
 
+    # 1. Try strict verified TLS first on configured port
     for attempt in range(1, 3):
         try:
-            if int(settings.SMTP_PORT) == 465:
-                server = _IPv4SMTP_SSL(settings.SMTP_HOST, int(settings.SMTP_PORT), timeout=10, context=context)
-                server.ehlo()
-            else:
-                server = _IPv4SMTP(settings.SMTP_HOST, int(settings.SMTP_PORT), timeout=10)
-                server.ehlo()
-                server.starttls(context=context)
-                server.ehlo()
-            server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
-            return server
+            return _open_authenticated_smtp(settings.SMTP_HOST, int(settings.SMTP_PORT), verify_tls=True, timeout=10)
         except Exception as e:
             last_error = e
             logger.warning("SMTP connect attempt %d/2 on %s:%s failed: %s", attempt, settings.SMTP_HOST, settings.SMTP_PORT, e)
+            if _is_cert_verify_error(e):
+                saw_cert_error = True
+                break
             time.sleep(0.5 * attempt)
 
-    # Fallback to implicit SSL on port 465 if STARTTLS on port 587 failed
-    if int(settings.SMTP_PORT) != 465:
+    # 2. If host Antivirus/Corporate SSL proxy injected a self-signed cert into the TLS chain,
+    #    retry over encrypted TLS without strict CA chain verification
+    if saw_cert_error and allow_unverified:
+        logger.warning(
+            "Detected self-signed/intercepted TLS certificate on %s:%s (likely host antivirus or corporate proxy). "
+            "Retrying SMTP with unverified TLS fallback...",
+            settings.SMTP_HOST,
+            settings.SMTP_PORT,
+        )
         try:
-            server = _IPv4SMTP_SSL(settings.SMTP_HOST, 465, timeout=10, context=context)
-            server.ehlo()
-            server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
-            logger.info("Connected to SMTP server via SSL fallback on port 465")
+            server = _open_authenticated_smtp(settings.SMTP_HOST, int(settings.SMTP_PORT), verify_tls=False, timeout=10)
+            logger.info("Connected to SMTP server on %s:%s via unverified TLS fallback", settings.SMTP_HOST, settings.SMTP_PORT)
             return server
         except Exception as e:
             last_error = e
-            logger.error("SMTP SSL fallback on port 465 failed: %s", e)
+            logger.warning("SMTP unverified TLS fallback on %s:%s failed: %s", settings.SMTP_HOST, settings.SMTP_PORT, e)
 
-    diag = diagnose_smtp_connectivity()
+    # 3. Fallback to implicit SSL on port 465 (try verified first, then unverified if cert error)
+    if int(settings.SMTP_PORT) != 465:
+        for verify_mode in ([False] if (saw_cert_error and allow_unverified) else [True, False] if allow_unverified else [True]):
+            try:
+                server = _open_authenticated_smtp(settings.SMTP_HOST, 465, verify_tls=verify_mode, timeout=10)
+                logger.info(
+                    "Connected to SMTP server via SSL fallback on port 465 (verify_tls=%s)",
+                    verify_mode,
+                )
+                return server
+            except Exception as e:
+                last_error = e
+                logger.error("SMTP SSL fallback on port 465 (verify_tls=%s) failed: %s", verify_mode, e)
+                if not _is_cert_verify_error(e):
+                    break
+
+    diag = diagnose_smtp_connectivity(test_login=False)
     logger.error("Failed to connect to SMTP server after retries: %s | Diagnosis: %s", last_error, diag["diagnosis"])
     return None
 
@@ -341,9 +454,11 @@ def _dispatch_mime_message(msg: MIMEMultipart, to_email: str, label: str) -> boo
             if payload:
                 plain_body = payload.decode("utf-8", errors="replace")
 
+    last_err = None
     for send_attempt in range(1, 3):
         server = _get_smtp_server()
         if not server:
+            last_err = "SMTP connection/login failed (check server logs or /health/smtp)"
             break
         try:
             refused = server.sendmail(settings.MAIL_FROM, [to_email], msg.as_string())
@@ -353,10 +468,25 @@ def _dispatch_mime_message(msg: MIMEMultipart, to_email: str, label: str) -> boo
                 pass
             if refused:
                 logger.error("%s email refused for %s: %s", label, to_email, refused)
+                _LAST_EMAIL_RESULT.update({
+                    "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "to": to_email,
+                    "label": label,
+                    "success": False,
+                    "error": f"Refused: {refused}",
+                })
                 return False
             logger.info("%s email sent to %s", label, to_email)
+            _LAST_EMAIL_RESULT.update({
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "to": to_email,
+                "label": label,
+                "success": True,
+                "error": None,
+            })
             return True
         except Exception as e:
+            last_err = str(e)
             logger.warning("Attempt %d to send %s email to %s failed: %s", send_attempt, label, to_email, e)
             try:
                 server.close()
@@ -366,8 +496,22 @@ def _dispatch_mime_message(msg: MIMEMultipart, to_email: str, label: str) -> boo
 
     # Automatic fallback to HTTPS port 443 API if configured (bypasses SMTP 587/465 blocks)
     if _send_via_https_fallback(to_email, subject, html_body, plain_body):
+        _LAST_EMAIL_RESULT.update({
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "to": to_email,
+            "label": label,
+            "success": True,
+            "error": None,
+        })
         return True
 
+    _LAST_EMAIL_RESULT.update({
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "to": to_email,
+        "label": label,
+        "success": False,
+        "error": last_err,
+    })
     logger.error("Failed to send %s email to %s", label, to_email)
     return False
 

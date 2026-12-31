@@ -730,8 +730,10 @@ async def register_user(
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db)
 ) -> Any:
+    from sqlalchemy import func
+    clean_email = body.email.strip().lower()
     # 1. Validation
-    result = await db.execute(select(User).where(User.email == body.email))
+    result = await db.execute(select(User).where(func.lower(User.email) == clean_email))
     if result.scalars().first():
         raise HTTPException(status_code=400, detail="This email is already in use.")
     
@@ -741,11 +743,11 @@ async def register_user(
     
     # 3. Persistence
     new_user = User(
-        email=body.email,
+        email=clean_email,
         hashed_password=security.get_password_hash(temp_password),
         role=UserRole.student,
         is_active=True,
-        name=body.name,
+        name=body.name.strip(),
         address=body.address,
         mobile_number=body.mobile_number,
         dob=body.dob,
@@ -753,12 +755,13 @@ async def register_user(
         enrollment_number=enroll_id,
         location_id=body.location_id,
         category=body.category,
-        stage=body.stage
+        stage=body.stage,
+        activation_email_sent=False
     )
     db.add(new_user)
     await db.commit()
     
     # 4. Email mapped natively to SMTP template
-    background_tasks.add_task(send_student_activation_email, body.email, body.name, enroll_id, temp_password)
+    background_tasks.add_task(send_student_activation_email, clean_email, new_user.name, enroll_id, temp_password)
     
     return {"message": "Registration successful"}
