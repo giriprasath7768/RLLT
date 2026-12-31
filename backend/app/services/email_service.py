@@ -1,3 +1,4 @@
+import errno
 import smtplib
 import socket
 import ssl
@@ -11,66 +12,202 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 
+def _connect_prefer_ipv4(host, port, timeout, source_address=None):
+    """Connect preferring IPv4 and never letting an IPv6 ENETUNREACH mask the real IPv4 error."""
+    seen = set()
+    ipv4_errors = []
+    ipv6_errors = []
+
+    for family in (socket.AF_INET, socket.AF_INET6):
+        try:
+            addrs = socket.getaddrinfo(host, port, family, socket.SOCK_STREAM)
+        except OSError as e:
+            if family == socket.AF_INET:
+                ipv4_errors.append(f"DNS({host}): {e}")
+            else:
+                ipv6_errors.append(f"DNS6({host}): {e}")
+            continue
+
+        for af, socktype, proto, canonname, sa in addrs:
+            key = (af, sa[0], sa[1])
+            if key in seen:
+                continue
+            seen.add(key)
+            sock = None
+            try:
+                sock = socket.socket(af, socktype, proto)
+                if timeout is not None and timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                    sock.settimeout(timeout)
+                if source_address:
+                    sock.bind(source_address)
+                sock.connect(sa)
+                return sock
+            except OSError as e:
+                if sock is not None:
+                    sock.close()
+                entry = f"{sa[0]}:{sa[1]} -> {e}"
+                if af == socket.AF_INET:
+                    ipv4_errors.append(entry)
+                else:
+                    ipv6_errors.append(entry)
+
+    # Prefer reporting IPv4 errors so Docker's lack of IPv6 routing (Errno 101) doesn't hide the real cause
+    if ipv4_errors:
+        raise OSError(f"IPv4 connect failed ({'; '.join(ipv4_errors[:3])})")
+    if ipv6_errors:
+        raise OSError(f"IPv6 connect failed ({'; '.join(ipv6_errors[:3])})")
+    raise OSError(f"Could not resolve {host}:{port}")
+
+
 class _IPv4SMTP(smtplib.SMTP):
     """SMTP subclass that prefers IPv4 to avoid Docker IPv6 connection drops/timeouts."""
 
     def _get_socket(self, host, port, timeout):
-        last_err = None
-        for family in (socket.AF_INET, socket.AF_UNSPEC):
-            try:
-                addrs = socket.getaddrinfo(host, port, family, socket.SOCK_STREAM)
-            except OSError as e:
-                last_err = e
-                continue
-            for res in addrs:
-                af, socktype, proto, canonname, sa = res
-                sock = None
-                try:
-                    sock = socket.socket(af, socktype, proto)
-                    if timeout is not None and timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
-                        sock.settimeout(timeout)
-                    if self.source_address:
-                        sock.bind(self.source_address)
-                    sock.connect(sa)
-                    return sock
-                except OSError as e:
-                    last_err = e
-                    if sock is not None:
-                        sock.close()
-        if last_err is not None:
-            raise last_err
-        raise OSError(f"Could not resolve {host}:{port}")
+        return _connect_prefer_ipv4(host, port, timeout, self.source_address)
 
 
 class _IPv4SMTP_SSL(smtplib.SMTP_SSL):
     """SMTP_SSL subclass that prefers IPv4 to avoid Docker IPv6 connection drops/timeouts."""
 
     def _get_socket(self, host, port, timeout):
-        last_err = None
-        for family in (socket.AF_INET, socket.AF_UNSPEC):
-            try:
-                addrs = socket.getaddrinfo(host, port, family, socket.SOCK_STREAM)
-            except OSError as e:
-                last_err = e
-                continue
-            for res in addrs:
-                af, socktype, proto, canonname, sa = res
-                sock = None
-                try:
-                    sock = socket.socket(af, socktype, proto)
-                    if timeout is not None and timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
-                        sock.settimeout(timeout)
-                    if self.source_address:
-                        sock.bind(self.source_address)
-                    sock.connect(sa)
-                    return self.context.wrap_socket(sock, server_hostname=self._host)
-                except OSError as e:
-                    last_err = e
-                    if sock is not None:
-                        sock.close()
-        if last_err is not None:
-            raise last_err
-        raise OSError(f"Could not resolve {host}:{port}")
+        sock = _connect_prefer_ipv4(host, port, timeout, self.source_address)
+        try:
+            return self.context.wrap_socket(sock, server_hostname=self._host)
+        except Exception:
+            sock.close()
+            raise
+
+
+def diagnose_smtp_connectivity() -> dict:
+    """Quick non-intrusive diagnostic checking DNS, HTTPS (443), and SMTP (587/465) reachability."""
+    host = settings.SMTP_HOST
+    info = {
+        "smtp_host": host,
+        "smtp_port": int(settings.SMTP_PORT),
+        "https_fallback_configured": bool(
+            getattr(settings, "RESEND_API_KEY", "")
+            or getattr(settings, "BREVO_API_KEY", "")
+            or getattr(settings, "EMAIL_WEBHOOK_URL", "")
+        ),
+        "ipv4_addresses": [],
+        "tcp_443_reachable": False,
+        "tcp_587_reachable": False,
+        "tcp_465_reachable": False,
+        "diagnosis": "",
+    }
+    try:
+        addrs = socket.getaddrinfo(host, int(settings.SMTP_PORT), socket.AF_INET, socket.SOCK_STREAM)
+        info["ipv4_addresses"] = sorted({a[4][0] for a in addrs})
+    except Exception as e:
+        info["dns_error"] = str(e)
+
+    def _probe(target_host: str, target_port: int):
+        try:
+            s = _connect_prefer_ipv4(target_host, target_port, timeout=4)
+            s.close()
+            return True, None
+        except Exception as e:
+            return False, str(e)
+
+    info["tcp_443_reachable"], info["tcp_443_error"] = _probe("gmail.com", 443)
+    info["tcp_587_reachable"], info["tcp_587_error"] = _probe(host, 587)
+    info["tcp_465_reachable"], info["tcp_465_error"] = _probe(host, 465)
+
+    if info["tcp_587_reachable"] or info["tcp_465_reachable"]:
+        info["diagnosis"] = "SMTP ports are reachable from this Docker container."
+    elif info["tcp_443_reachable"]:
+        info["diagnosis"] = (
+            "Container has internet access (HTTPS port 443 works), but outbound SMTP ports 587 & 465 are "
+            "blocked by your firewall, ISP, VPN, or cloud provider. Open outbound TCP 587/465 or set "
+            "BREVO_API_KEY, RESEND_API_KEY, or EMAIL_WEBHOOK_URL to send email over HTTPS port 443."
+        )
+    else:
+        info["diagnosis"] = (
+            "Docker container cannot reach the external internet at all (ports 443, 587, and 465 unreachable). "
+            "Check Docker network routing, VPN interference, DNS, or host firewall/IP forwarding."
+        )
+    return info
+
+
+def _send_via_https_fallback(to_email: str, subject: str, html_body: str, plain_body: str = "") -> bool:
+    """Optional HTTPS (port 443) email delivery for hosts/clouds that block outbound SMTP ports 587/465."""
+    resend_key = (getattr(settings, "RESEND_API_KEY", "") or "").strip()
+    brevo_key = (getattr(settings, "BREVO_API_KEY", "") or "").strip()
+    webhook_url = (getattr(settings, "EMAIL_WEBHOOK_URL", "") or "").strip()
+
+    if not (resend_key or brevo_key or webhook_url):
+        return False
+
+    try:
+        import httpx
+    except Exception as e:
+        logger.error("httpx unavailable for HTTPS email fallback: %s", e)
+        return False
+
+    if brevo_key:
+        try:
+            resp = httpx.post(
+                "https://api.brevo.com/v3/smtp/email",
+                headers={"api-key": brevo_key, "content-type": "application/json"},
+                json={
+                    "sender": {"name": "RLLT Media Platform", "email": settings.MAIL_FROM},
+                    "to": [{"email": to_email}],
+                    "subject": subject,
+                    "htmlContent": html_body,
+                    **({"textContent": plain_body} if plain_body else {}),
+                },
+                timeout=15.0,
+            )
+            if 200 <= resp.status_code < 300:
+                logger.info("Sent email to %s via Brevo HTTPS API (port 443)", to_email)
+                return True
+            logger.error("Brevo HTTPS email failed (%s): %s", resp.status_code, resp.text[:300])
+        except Exception as e:
+            logger.error("Brevo HTTPS email exception: %s", e)
+
+    if resend_key:
+        try:
+            resp = httpx.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
+                json={
+                    "from": f"RLLT Media Platform <{settings.MAIL_FROM}>",
+                    "to": [to_email],
+                    "subject": subject,
+                    "html": html_body,
+                    **({"text": plain_body} if plain_body else {}),
+                },
+                timeout=15.0,
+            )
+            if 200 <= resp.status_code < 300:
+                logger.info("Sent email to %s via Resend HTTPS API (port 443)", to_email)
+                return True
+            logger.error("Resend HTTPS email failed (%s): %s", resp.status_code, resp.text[:300])
+        except Exception as e:
+            logger.error("Resend HTTPS email exception: %s", e)
+
+    if webhook_url:
+        try:
+            resp = httpx.post(
+                webhook_url,
+                json={
+                    "to": to_email,
+                    "from": settings.MAIL_FROM,
+                    "subject": subject,
+                    "html": html_body,
+                    "text": plain_body,
+                },
+                follow_redirects=True,
+                timeout=15.0,
+            )
+            if 200 <= resp.status_code < 300:
+                logger.info("Sent email to %s via EMAIL_WEBHOOK_URL (HTTPS port 443)", to_email)
+                return True
+            logger.error("Webhook email failed (%s): %s", resp.status_code, resp.text[:300])
+        except Exception as e:
+            logger.error("Webhook email exception: %s", e)
+
+    return False
 
 
 def _get_smtp_server():
@@ -99,7 +236,7 @@ def _get_smtp_server():
             logger.warning("SMTP connect attempt %d/2 on %s:%s failed: %s", attempt, settings.SMTP_HOST, settings.SMTP_PORT, e)
             time.sleep(0.5 * attempt)
 
-    # Fallback to implicit SSL on port 465 if STARTTLS on port 587 was unexpectedly closed
+    # Fallback to implicit SSL on port 465 if STARTTLS on port 587 failed
     if int(settings.SMTP_PORT) != 465:
         try:
             server = _IPv4SMTP_SSL(settings.SMTP_HOST, 465, timeout=10, context=context)
@@ -111,7 +248,8 @@ def _get_smtp_server():
             last_error = e
             logger.error("SMTP SSL fallback on port 465 failed: %s", e)
 
-    logger.error("Failed to connect to SMTP server after retries: %s", last_error)
+    diag = diagnose_smtp_connectivity()
+    logger.error("Failed to connect to SMTP server after retries: %s | Diagnosis: %s", last_error, diag["diagnosis"])
     return None
 
 def _build_reset_email_html(reset_url: str) -> str:
@@ -182,16 +320,31 @@ def _build_admin_creation_email_html(name: str, password: str, email: str) -> st
 </html>"""
 
 def _dispatch_mime_message(msg: MIMEMultipart, to_email: str, label: str) -> bool:
-    """Send a prepared MIMEMultipart message with retry on connection drop."""
+    """Send a prepared MIMEMultipart message via SMTP with automatic HTTPS (port 443) fallback."""
     if not msg.get("Date"):
         msg["Date"] = formatdate(localtime=True)
     if not msg.get("Message-ID"):
         msg["Message-ID"] = make_msgid()
 
+    # Extract subject/html/plain in case HTTPS fallback is needed
+    subject = str(msg.get("Subject") or "")
+    html_body = ""
+    plain_body = ""
+    for part in msg.walk():
+        ctype = part.get_content_type()
+        if ctype == "text/html" and not html_body:
+            payload = part.get_payload(decode=True)
+            if payload:
+                html_body = payload.decode("utf-8", errors="replace")
+        elif ctype == "text/plain" and not plain_body:
+            payload = part.get_payload(decode=True)
+            if payload:
+                plain_body = payload.decode("utf-8", errors="replace")
+
     for send_attempt in range(1, 3):
         server = _get_smtp_server()
         if not server:
-            continue
+            break
         try:
             refused = server.sendmail(settings.MAIL_FROM, [to_email], msg.as_string())
             try:
@@ -210,6 +363,11 @@ def _dispatch_mime_message(msg: MIMEMultipart, to_email: str, label: str) -> boo
             except Exception:
                 pass
             time.sleep(0.5)
+
+    # Automatic fallback to HTTPS port 443 API if configured (bypasses SMTP 587/465 blocks)
+    if _send_via_https_fallback(to_email, subject, html_body, plain_body):
+        return True
+
     logger.error("Failed to send %s email to %s", label, to_email)
     return False
 

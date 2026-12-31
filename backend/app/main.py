@@ -260,6 +260,12 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 async def health_check():
     return {"status": "healthy", "service": "Media Platform API"}
 
+@app.get("/health/smtp")
+async def smtp_health_check():
+    import asyncio
+    from app.services.email_service import diagnose_smtp_connectivity
+    return await asyncio.to_thread(diagnose_smtp_connectivity)
+
 @app.get("/debug_db")
 async def debug_db(db: AsyncSession = Depends(get_db)):
     try:
